@@ -35,7 +35,7 @@
     _bin: >-
       {{ dict(_bin_read.stdout_lines | default([])
               | select('match', '^[a-z_]+=')
-              | map('regex_search', '^([a-z_]+)=(.*)$', '\\1', '\\2')) }}
+              | map('regex_search', '^([a-z_]+)=(.*)$', '\1', '\2')) }}
     _bin_free_mb: "{{ (_bin.free_kb | default(0) | int) // 1024 }}"
     _media: "{{ _bin_media.files | default([]) | map(attribute='path') | list }}"
     _im_files: >-
