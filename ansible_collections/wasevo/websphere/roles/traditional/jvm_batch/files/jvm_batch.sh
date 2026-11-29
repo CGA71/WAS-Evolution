@@ -147,22 +147,43 @@ stop_one() {
     if [ -z "$pid" ]; then echo "$srv|already-stopped|"; return; fi
     cmd=$(control "$prof" "$srv" stop)
     if [ -n "$WAS_STOP_USER" ]; then
-        $cmd -username "$WAS_STOP_USER" -password "$WAS_STOP_PASSWORD" > "$WORK/$srv.stop.log" 2>&1 &
+        $cmd -username "$WAS_STOP_USER" -password "$WAS_STOP_PASSWORD" < /dev/null > "$WORK/$srv.stop.log" 2>&1 &
     else
-        $cmd > "$WORK/$srv.stop.log" 2>&1 &
+        # stdin closed: a stop command asking for a login fails at once
+        # instead of waiting for an answer that never comes.
+        $cmd < /dev/null > "$WORK/$srv.stop.log" 2>&1 &
     fi
     client=$!
-    t=0
+    t=0; rc=""
     while kill -0 "$pid" 2>/dev/null && [ "$t" -lt "${JVM_STOP_TIMEOUT:-300}" ]; do
+        # The stop command ended but the JVM lives on: it failed - waiting
+        # for the timeout would only lose time. The JVM gets the kill grace
+        # to finish going down, then the kill.
+        if [ -z "$rc" ] && ! kill -0 "$client" 2>/dev/null; then
+            wait "$client" 2>/dev/null; rc=$?
+            e=0
+            while kill -0 "$pid" 2>/dev/null && [ "$e" -lt "${JVM_KILL_GRACE:-30}" ]; do
+                sleep 2; e=$((e + 2))
+            done
+            t=$((t + e))
+            break
+        fi
         sleep 5; t=$((t + 5))
     done
     if ! kill -0 "$pid" 2>/dev/null; then
-        wait "$client" 2>/dev/null
+        [ -z "$rc" ] && wait "$client" 2>/dev/null
         echo "$srv|stopped|$pid|${t}s"
         return
     fi
-    # Too long: the stop command gave up or hangs. The JVM is killed - TERM
-    # first, so it can still write its last logs, then KILL.
+    # Why the stop command did not stop it, kept for the result line.
+    why=$(tail -3 "$WORK/$srv.stop.log" 2>/dev/null | tr '\n' ' ' | tr '|' '/')
+    if [ -n "$rc" ]; then
+        why="stop command ended rc=$rc after ${t}s, JVM still alive: $why"
+    else
+        why="stop exceeded ${JVM_STOP_TIMEOUT:-300}s: $why"
+    fi
+    # The JVM is killed - TERM first, so it can still write its last logs,
+    # then KILL.
     kill "$client" 2>/dev/null
     kill -15 "$pid" 2>/dev/null
     g=0
@@ -174,9 +195,9 @@ stop_one() {
         sleep 2
     fi
     if kill -0 "$pid" 2>/dev/null; then
-        echo "$srv|STILL-RUNNING|$pid|stop and kill both failed"
+        echo "$srv|STILL-RUNNING|$pid|stop and kill both failed - $why"
     else
-        echo "$srv|killed|$pid|stop exceeded ${JVM_STOP_TIMEOUT:-300}s"
+        echo "$srv|killed|$pid|$why"
     fi
 }
 
