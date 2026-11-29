@@ -211,11 +211,16 @@ start_one() {
     prof="$1"; srv="$2"
     pid=$(pid_of "$prof" "$srv")
     if [ -n "$pid" ]; then echo "$srv|already-running|$pid"; return; fi
-    $(control "$prof" "$srv" start) -timeout "${JVM_START_TIMEOUT:-600}" > "$WORK/$srv.start.log" 2>&1
+    $(control "$prof" "$srv" start) -timeout "${JVM_START_TIMEOUT:-600}" < /dev/null > "$WORK/$srv.start.log" 2>&1
     rc=$?
     pid=$(pid_of "$prof" "$srv")
-    if [ "$rc" -eq 0 ] && [ -n "$pid" ]; then
+    # The goal is a running process: one that runs is a success whatever the
+    # start command said - "already running" (ADMU3027E) when another start
+    # got there first is not a failure.
+    if [ -n "$pid" ] && [ "$rc" -eq 0 ]; then
         echo "$srv|started|$pid"
+    elif [ -n "$pid" ]; then
+        echo "$srv|already-running|$pid|start command rc=$rc, process up"
     else
         echo "$srv|FAILED|rc=$rc|$(tail -3 "$WORK/$srv.start.log" 2>/dev/null | tr '\n' ' ')"
     fi
