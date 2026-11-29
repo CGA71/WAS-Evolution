@@ -201,8 +201,8 @@ print(json.dumps(b))' "$name" "$COL/$playbook" "$INV_ID" "$PROJECT_ID" "$EE_ID" 
     form "job_templates/$id" "$HERE/surveys/$spec" "$name" >&2
     printf '%s' "$id"
 }
-STOP_ID="$(make_jt "$STOP_JT" traditional_jvm_stop.yml jvm-batch.json "jvm_hosts: nodeagents")"
-START_ID="$(make_jt "$START_JT" traditional_jvm_start.yml jvm-batch.json "jvm_hosts: nodeagents")"
+STOP_ID="$(make_jt "$STOP_JT" traditional_jvm_stop.yml jvm-batch.json "")"
+START_ID="$(make_jt "$START_JT" traditional_jvm_start.yml jvm-batch.json "")"
 make_jt "$DMGR_JT" traditional_fixpack_dmgr.yml fixpack-target.json "fixpack_dmgr_hosts: dmgr" >/dev/null
 make_jt "$IHS_JT" traditional_fixpack_ihs.yml fixpack-target.json "fixpack_ihs_hosts: was_install" >/dev/null
 attach_cred "$FIXPACK_ID" "$VAULT_CRED_ID"
