@@ -41,6 +41,8 @@ pid_of() {
             if [ -n "$p" ] && kill -0 "$p" 2>/dev/null; then echo "$p"; return; fi
         fi
     done
+    # No live pid file: the process list, by profile and server name.
+    running | awk -v c="$1/config" -v s="$2" '{ sub("/*$", "", $2) } $2 == c && $5 == s { print $1; exit }'
 }
 
 # The maximum heap of a server, in MB: -Xmx in its generic JVM arguments
@@ -63,12 +65,25 @@ xmx_of() {
     echo "${m:-${JVM_XMX_UNSET_MB:-256}}"
 }
 
-# Every profile of this installation: the ones WAS registered
-# ($WAS_HOME/properties/profileRegistry.xml, wherever they were created),
-# then any directory under $WAS_PROFILES_DIR - each path once.
+# The running WAS processes, as ps shows them: every one is a java whose
+# arguments end with  com.ibm.ws.runtime.WsServer <profile>/config <cell>
+# <node> <server>.  One line each:  pid profile_config cell node server
+running() {
+    ps -eo pid,args 2>/dev/null | awk '{
+        for (i = 2; i < NF; i++) if ($i == "com.ibm.ws.runtime.WsServer") {
+            print $1, $(i+1), $(i+2), $(i+3), $(i+4); break
+        }
+    }'
+}
+
+# Every profile on this machine, each path once: first the ones a running
+# process belongs to (nothing to declare), then the ones WAS registered
+# ($WAS_HOME/properties/profileRegistry.xml), then any directory under
+# $WAS_PROFILES_DIR - so a stopped process is found too.
 profiles() {
     reg="$WAS_HOME/properties/profileRegistry.xml"
     {
+        running | awk '{ sub("/config/*$", "", $2); print $2 }'
         [ -n "$WAS_HOME" ] && [ -f "$reg" ] &&
             grep '<profile ' "$reg" | sed -n 's/.* path="\([^"]*\)".*/\1/p'
         [ -d "$WAS_PROFILES_DIR" ] && for d in "$WAS_PROFILES_DIR"/*; do
