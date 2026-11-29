@@ -30,7 +30,16 @@
   tags: [always]
 
 # The script is the was account's tooling, not configuration: it is put in
-# place even in a check run, so the check can read the node.
+# place even in a check run, so the check can read the node. Its directory is
+# created here, so the role replays alone on a server no other role prepared.
+- name: JVM batch - the script's directory, on the server
+  ansible.builtin.file:
+    path: "{{ jvm_batch_script | dirname }}"
+    state: directory
+    mode: "0750"
+  become: true
+  check_mode: false
+
 - name: JVM batch - the batch script, on the server
   ansible.builtin.copy:
     src: jvm_batch.sh
