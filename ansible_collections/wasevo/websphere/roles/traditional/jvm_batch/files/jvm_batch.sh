@@ -80,13 +80,19 @@ running() {
 # process belongs to (nothing to declare), then the ones WAS registered
 # ($WAS_HOME/properties/profileRegistry.xml), then any directory under
 # $WAS_PROFILES_DIR - so a stopped process is found too.
+# A machine may carry one installation per profile (AppServerDmgr,
+# AppServerNode1...) side by side: the registries and profiles/ of every
+# installation next to $WAS_HOME are read too, so a stopped process whose
+# profile lives in a sibling installation is still found.
 profiles() {
-    reg="$WAS_HOME/properties/profileRegistry.xml"
+    base=""; [ -n "$WAS_HOME" ] && base=$(dirname "$WAS_HOME")
     {
         running | awk '{ sub("/config/*$", "", $2); print $2 }'
-        [ -n "$WAS_HOME" ] && [ -f "$reg" ] &&
-            grep '<profile ' "$reg" | sed -n 's/.* path="\([^"]*\)".*/\1/p'
-        [ -d "$WAS_PROFILES_DIR" ] && for d in "$WAS_PROFILES_DIR"/*; do
+        for reg in ${WAS_HOME:+"$WAS_HOME/properties/profileRegistry.xml"} \
+                   ${base:+"$base"/*/properties/profileRegistry.xml}; do
+            [ -f "$reg" ] && grep '<profile ' "$reg" | sed -n 's/.* path="\([^"]*\)".*/\1/p'
+        done
+        for d in "$WAS_PROFILES_DIR"/* ${base:+"$base"/*/profiles/*}; do
             [ -d "$d" ] && echo "$d"
         done
     } | awk '!seen[$0]++'
