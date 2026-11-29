@@ -127,6 +127,7 @@
       Profiles read under {{ jvm_profiles_dir }}:
       {{ _jvm_all | map(attribute='profile') | unique | join(', ') or 'none' }}.
       Processes found: {{ _jvm_all | map(attribute='server') | join(', ') or 'none' }}.
+      {{ _jvm_discover.stdout_lines | select('match', '^skip: ') | join('; ') }}
       The deployment manager is reached through the dmgr group, the node agent
       through nodeagents (jvm_hosts overrides both).
     quiet: true

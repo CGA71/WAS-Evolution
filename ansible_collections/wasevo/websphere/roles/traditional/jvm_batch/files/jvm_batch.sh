@@ -63,14 +63,37 @@ xmx_of() {
     echo "${m:-${JVM_XMX_UNSET_MB:-256}}"
 }
 
+# Every profile of this installation: the ones WAS registered
+# ($WAS_HOME/properties/profileRegistry.xml, wherever they were created),
+# then any directory under $WAS_PROFILES_DIR - each path once.
+profiles() {
+    reg="$WAS_HOME/properties/profileRegistry.xml"
+    {
+        [ -n "$WAS_HOME" ] && [ -f "$reg" ] &&
+            grep '<profile ' "$reg" | sed -n 's/.* path="\([^"]*\)".*/\1/p'
+        [ -d "$WAS_PROFILES_DIR" ] && for d in "$WAS_PROFILES_DIR"/*; do
+            [ -d "$d" ] && echo "$d"
+        done
+    } | awk '!seen[$0]++'
+}
+
+# A value of setupCmdLine.sh: VAR=value, VAR="value" or export VAR=value.
+setup_value() {
+    sed -n "s/^[ 	]*\(export[ 	]*\)\{0,1\}$2=[\"']\{0,1\}\([^\"' 	]*\).*/\2/p" "$1" | head -1
+}
+
+# A profile that yields nothing says why, on a line with no "|", so the
+# playbook can show it without taking it for a process.
 discover() {
-    for prof in "$WAS_PROFILES_DIR"/*; do
+    found=no
+    for prof in $(profiles); do
+        found=yes
         setup="$prof/bin/setupCmdLine.sh"
-        [ -f "$setup" ] || continue
-        cell=$(sed -n 's/^WAS_CELL=\(.*\)$/\1/p' "$setup" | head -1)
-        node=$(sed -n 's/^WAS_NODE=\(.*\)$/\1/p' "$setup" | head -1)
+        if [ ! -f "$setup" ]; then echo "skip: $prof - no bin/setupCmdLine.sh"; continue; fi
+        cell=$(setup_value "$setup" WAS_CELL)
+        node=$(setup_value "$setup" WAS_NODE)
         idx="$prof/config/cells/$cell/nodes/$node/serverindex.xml"
-        [ -f "$idx" ] || continue
+        if [ ! -r "$idx" ]; then echo "skip: $prof - cannot read $idx"; continue; fi
         # serverEntries are one line each; their attributes in any order.
         grep '<serverEntries' "$idx" | while read -r entry; do
             srv=$(printf '%s\n' "$entry" | sed -n 's/.*serverName="\([^"]*\)".*/\1/p')
@@ -90,6 +113,7 @@ discover() {
             echo "$prof|$cell|$node|$srv|$xmx|$state|$pid|$typ"
         done
     done
+    [ "$found" = yes ] || echo "skip: no profile in $WAS_HOME/properties/profileRegistry.xml nor under $WAS_PROFILES_DIR"
 }
 
 # The command that stops or starts a process: the node agent and the
