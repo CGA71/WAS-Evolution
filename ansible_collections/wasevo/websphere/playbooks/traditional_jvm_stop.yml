@@ -18,7 +18,11 @@
 # be relaunched alone from its job template.
 
 - name: Stop a batch of JVMs
-  hosts: "{{ jvm_hosts | default('nodeagents') }}"
+  # The deployment manager lives on the dmgr hosts, everything else on the
+  # nodes: DMGR asked from the form goes to the dmgr group by itself.
+  hosts: >-
+    {{ jvm_hosts | default('dmgr' if (jvm_batch | default('') | string | upper) == 'DMGR'
+                           else 'nodeagents') }}
   gather_facts: false
 
   roles:
