@@ -120,7 +120,7 @@
 #     the job says so and succeeds;
 #   - start: there is nothing to start from - the job fails and says what it
 #     read.
-- name: JVM batch - {{ jvm_batch | string | upper }} not running on this host, nothing to stop
+- name: JVM batch - not running on this host, nothing to stop - {{ jvm_batch | string | upper }}
   ansible.builtin.debug:
     msg: >-
       {{ jvm_batch | string | upper }}: no such process running on
