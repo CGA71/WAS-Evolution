@@ -219,14 +219,19 @@
       changed_when: false
       check_mode: false
 
+    # installed.xml names each installation
+    #   <location id='IBM WebSphere Application Server V9.0' kind='product' path='/usr/IBM/...'>
+    # (the IM's own entry is kind='im'); <profile id installLocation> is the
+    # response-file form, read too should a registry carry it.
     - name: The profile of each home
       ansible.builtin.set_fact:
         _fp_profiles: >-
           {%- set out = {} -%}
-          {%- for e in _fp_installed_xml.stdout | regex_findall('<profile [^>]*>') -%}
-          {%-   set id = (e | regex_findall('[ ]id=[\'"]([^\'"]*)[\'"]') + ['']) | first -%}
-          {%-   set loc = (e | regex_findall('[ ]installLocation=[\'"]([^\'"]*)[\'"]') + ['']) | first -%}
-          {%-   if id and loc -%}
+          {%- for e in _fp_installed_xml.stdout | regex_findall('<(?:location|profile)\\s[^>]*>') -%}
+          {%-   set id = (e | regex_findall('\\sid=[\'"]([^\'"]*)[\'"]') + ['']) | first -%}
+          {%-   set loc = (e | regex_findall('\\s(?:path|installLocation)=[\'"]([^\'"]*)[\'"]') + ['']) | first -%}
+          {%-   set kind = (e | regex_findall('\\skind=[\'"]([^\'"]*)[\'"]') + ['product']) | first -%}
+          {%-   if id and loc and kind != 'im' -%}
           {%-     set _ = out.update({loc | regex_replace('/+$', ''): id}) -%}
           {%-   endif -%}
           {%- endfor -%}{{ out }}
