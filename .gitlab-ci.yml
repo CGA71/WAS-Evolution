@@ -46,6 +46,7 @@
 # changes ServeurAIX. AWX runs a tag, set by ci/awx/promote.sh.
 
 stages:
+  - image
   - validation
   - build
   - deploy
@@ -58,34 +59,67 @@ variables:
   # here. The two that matter are therefore passed as environment variables.
   # The repository root is the collections path because it is the directory
   # that CONTAINS ansible_collections/, which is what Ansible looks for.
-  ANSIBLE_COLLECTIONS_PATH: "$CI_PROJECT_DIR"
+  # The collections the roles call (ansible.posix, community.general) are not
+  # installed by the jobs: they come in the CI image, under
+  # /usr/share/ansible/collections - after the checkout, so ours comes first.
+  ANSIBLE_COLLECTIONS_PATH: "$CI_PROJECT_DIR:/usr/share/ansible/collections"
   ANSIBLE_ROLES_PATH: "$CI_PROJECT_DIR/ansible_collections/wasevo/websphere/roles"
   AIX_INVENTORY: inventories/aix
   # Only for ssh-keyscan when AIX_SSH_KNOWN_HOSTS is absent; Ansible reads the
   # host from the inventory.
   AIX_HOST: ServeurAIX
+  # The image every Python job runs in: ansible-core, ansible-lint, yamllint,
+  # PyYAML, git, ssh and the collections, built from ci/image/Dockerfile by
+  # the ci-image job. No job downloads anything from pypi.org or
+  # galaxy.ansible.com any more. Bump the tag when the Dockerfile or
+  # collections/requirements.yml changes. To run from another image (an
+  # internal registry, AWX's Execution Environment with ansible-lint and
+  # yamllint added), set CI_IMAGE in Settings > CI/CD > Variables.
+  CI_IMAGE_TAG: "1"
+  CI_IMAGE: "$CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG"
+
+# ---------------------------------------------------------------------------
+# The CI image. The one job that reaches the internet, and only when what the
+# image holds changes - or on demand, BUILD_CI_IMAGE=1 at "Run pipeline".
+# kaniko builds without a privileged runner or a Docker daemon. Needs the
+# project's Container Registry (Settings > General > Visibility).
+# ---------------------------------------------------------------------------
+
+ci-image:
+  stage: image
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
+  rules:
+    - if: $BUILD_CI_IMAGE
+    - changes:
+        - ci/image/Dockerfile
+        - collections/requirements.yml
+  script:
+    - |
+      mkdir -p /kaniko/.docker
+      printf '{"auths":{"%s":{"username":"%s","password":"%s"}}}' \
+        "$CI_REGISTRY" "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" > /kaniko/.docker/config.json
+    - >-
+      /kaniko/executor
+      --context "$CI_PROJECT_DIR"
+      --dockerfile "$CI_PROJECT_DIR/ci/image/Dockerfile"
+      --build-arg "GALAXY_OPTS=${CI_IMAGE_GALAXY_OPTS:-}"
+      --destination "$CI_IMAGE"
 
 # ---------------------------------------------------------------------------
 # Static checks. No server, no credentials.
 # ---------------------------------------------------------------------------
 
 .static:
-  image: python:3.12-slim
-  before_script:
-    - pip install --quiet --no-cache-dir ansible-core ansible-lint yamllint
-    # The collections the roles call (community.general.pam_limits,
-    # ansible.posix...): without them --syntax-check stops on "couldn't
-    # resolve module/action". Installed into $CI_PROJECT_DIR, the first
-    # collections path, as the .aix jobs do.
-    - ansible-galaxy collection install --force -r collections/requirements.yml >/dev/null
+  # Ansible, the linters and the collections the roles call
+  # (community.general.pam_limits, ansible.posix...) are in the image:
+  # nothing is installed here.
+  image: $CI_IMAGE
 
 yamllint:
   extends: .static
   stage: validation
-  # Its own before_script: the collections .static installs land under
-  # ansible_collections/, which `yamllint .` would then lint as ours.
-  before_script:
-    - pip install --quiet --no-cache-dir yamllint
   script:
     - yamllint -s .
 
@@ -93,7 +127,9 @@ ansible-lint:
   extends: .static
   stage: validation
   script:
-    - ansible-lint $COLLECTION
+    # --offline: ansible-lint would otherwise install requirements.yml from
+    # galaxy.ansible.com itself; the image already holds it.
+    - ansible-lint --offline $COLLECTION
   # Advisory while the later-wave roles are still stubs.
   allow_failure: true
 
@@ -322,14 +358,12 @@ pilot-render:
 # The driver, the handler and the fake cell, with no server and no Ansible.
 # Fast, and it catches most regressions before anything is deployed.
 stub-unit:
-  image: python:3.12-slim
+  image: $CI_IMAGE
   stage: validation
-  # PyYAML and nothing else: the check that renders the shared model for WAS
-  # traditional reads model/example/common.yml, and the driver, the handlers
-  # and the fake cell need only the standard library. Still no Ansible here -
-  # this gate stays the cheapest one.
-  before_script:
-    - pip install --quiet --no-cache-dir pyyaml
+  # PyYAML and nothing else, from the image: the check that renders the shared
+  # model for WAS traditional reads model/example/common.yml, and the driver,
+  # the handlers and the fake cell need only the standard library. No Ansible
+  # is called here - this gate stays the cheapest one.
   script:
     - bash ci/run-stub-tests.sh
 
@@ -348,7 +382,7 @@ portal-unit:
 # any other way that does not match: vX.Y.Z, X.Y.Z in galaxy.yml, and a commit
 # of the default branch - a tag on an unmerged branch is code nobody reviewed.
 release-version:
-  image: python:3.12-slim
+  image: $CI_IMAGE
   stage: validation
   variables:
     GIT_DEPTH: "0"
@@ -365,7 +399,6 @@ release-version:
       echo "galaxy.yml and the tag agree: $declared"
     - |
       set -e
-      apt-get update -qq && apt-get install -y -qq git > /dev/null
       git config --global --add safe.directory "$CI_PROJECT_DIR"
       git fetch -q origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
       git merge-base --is-ancestor "$CI_COMMIT_SHA" "origin/$CI_DEFAULT_BRANCH" \
@@ -378,16 +411,13 @@ release-version:
 # ---------------------------------------------------------------------------
 
 .aix:
-  image: python:3.12-slim
+  image: $CI_IMAGE
   variables:
     ANSIBLE_STDOUT_CALLBACK: default
   before_script:
-    - apt-get update -qq && apt-get install -y -qq openssh-client >/dev/null
-    - pip install --quiet --no-cache-dir ansible-core
-    # From requirements.yml, not a hand-picked list: forge_preflight checks the
-    # collections it declares, and a subset fails that check. That file holds
-    # the traditional plane only - no Kubernetes collection is installed here.
-    - ansible-galaxy collection install --force -r collections/requirements.yml >/dev/null
+    # ssh, ansible-core and the collections of requirements.yml come in the
+    # image: forge_preflight checks the collections that file declares, and
+    # finds them on ANSIBLE_COLLECTIONS_PATH.
     # The key and the known host, from CI variables, never from the repository.
     - |
       set -e
