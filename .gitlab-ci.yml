@@ -192,6 +192,10 @@ jvm-batch:
   script:
     - sh ci/test-jvm-batch.sh
     - sh ci/test-ihs-control.sh
+    # A quote left open in a shell/command block fails the task at parse
+    # time on AWX ("unbalanced jinja2 block or quotes"): a lone apostrophe
+    # in a shell comment is enough.
+    - python3 ci/check-shell-quotes.py ansible_collections/wasevo/websphere
 
 model-matrix:
   extends: .static
