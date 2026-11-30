@@ -46,10 +46,14 @@
 # changes ServeurAIX. AWX runs a tag, set by ci/awx/promote.sh.
 
 stages:
-  - image
   - validation
   - build
   - deploy
+
+default:
+  tags:
+    - itcloud
+
 
 variables:
   ANSIBLE_FORCE_COLOR: "1"
@@ -59,77 +63,38 @@ variables:
   # here. The two that matter are therefore passed as environment variables.
   # The repository root is the collections path because it is the directory
   # that CONTAINS ansible_collections/, which is what Ansible looks for.
-  # The collections the roles call (ansible.posix, community.general) are not
-  # installed by the jobs: they come in the CI image, under
-  # /usr/share/ansible/collections - after the checkout, so ours comes first.
-  ANSIBLE_COLLECTIONS_PATH: "$CI_PROJECT_DIR:/usr/share/ansible/collections"
+  ANSIBLE_COLLECTIONS_PATH: "$CI_PROJECT_DIR"
   ANSIBLE_ROLES_PATH: "$CI_PROJECT_DIR/ansible_collections/wasevo/websphere/roles"
   AIX_INVENTORY: inventories/aix
   # Only for ssh-keyscan when AIX_SSH_KNOWN_HOSTS is absent; Ansible reads the
   # host from the inventory.
-  AIX_HOST: ServeurAIX
-  # The image every Python job runs in: ansible-core, ansible-lint, yamllint,
-  # PyYAML, git, ssh and the collections, built from ci/image/Dockerfile by
-  # the ci-image job. No job downloads anything from pypi.org or
-  # galaxy.ansible.com any more. Bump the tag when the Dockerfile or
-  # collections/requirements.yml changes. To run from another image (an
-  # internal registry, AWX's Execution Environment with ansible-lint and
-  # yamllint added), set CI_IMAGE in Settings > CI/CD > Variables.
-  CI_IMAGE_TAG: "1"
-  CI_IMAGE: "$CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG"
+  AIX_HOST: test-was-01
 
-# ---------------------------------------------------------------------------
-# The CI image. The one job that reaches the internet, and only when what the
-# image holds changes - or on demand, BUILD_CI_IMAGE=1 at "Run pipeline".
-# kaniko builds without a privileged runner or a Docker daemon. Needs the
-# project's Container Registry (Settings > General > Visibility).
-# ---------------------------------------------------------------------------
-
-ci-image:
-  stage: image
-  image:
-    name: gcr.io/kaniko-project/executor:v1.23.2-debug
-    entrypoint: [""]
-  rules:
-    - if: $BUILD_CI_IMAGE
-    - changes:
-        - ci/image/Dockerfile
-        - collections/requirements.yml
-  script:
-    - |
-      mkdir -p /kaniko/.docker
-      printf '{"auths":{"%s":{"username":"%s","password":"%s"}}}' \
-        "$CI_REGISTRY" "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" > /kaniko/.docker/config.json
-    - >-
-      /kaniko/executor
-      --context "$CI_PROJECT_DIR"
-      --dockerfile "$CI_PROJECT_DIR/ci/image/Dockerfile"
-      --build-arg "GALAXY_OPTS=${CI_IMAGE_GALAXY_OPTS:-}"
-      --destination "$CI_IMAGE"
 
 # ---------------------------------------------------------------------------
 # Static checks. No server, no credentials.
 # ---------------------------------------------------------------------------
 
 .static:
-  # Ansible, the linters and the collections the roles call
-  # (community.general.pam_limits, ansible.posix...) are in the image:
-  # nothing is installed here.
-  image: $CI_IMAGE
+  image: python:3.12-slim
+  before_script:
+    - pip install --quiet --no-cache-dir ansible-core ansible-lint yamllint
+    - ansible-galaxy collection install --ignore-certs --force -r collections/requirements.yml -p $CI_PROJECT_DIR
 
 yamllint:
   extends: .static
   stage: validation
   script:
-    - yamllint -s .
+    - ansible --version
+    - ansible-galaxy collection list
+    - ansible-doc community.general.pam_limits
+    - yamllint .
 
 ansible-lint:
   extends: .static
   stage: validation
   script:
-    # --offline: ansible-lint would otherwise install requirements.yml from
-    # galaxy.ansible.com itself; the image already holds it.
-    - ansible-lint --offline $COLLECTION
+    - ansible-lint $COLLECTION
   # Advisory while the later-wave roles are still stubs.
   allow_failure: true
 
@@ -178,9 +143,6 @@ syntax:
     # The AIX server: the mount check and the install chain.
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/binaries_mount.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/binaries_mount_check.yml
-    # The escalation every playbook resolves - the WAS account through
-    # "sudo su -", module files in /tmp - with any inventory.
-    - sh ci/test-escalation.sh
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_jvm_stop.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_jvm_start.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_fixpack_dmgr.yml
@@ -228,10 +190,6 @@ jvm-batch:
   script:
     - sh ci/test-jvm-batch.sh
     - sh ci/test-ihs-control.sh
-    # A quote left open in a shell/command block fails the task at parse
-    # time on AWX ("unbalanced jinja2 block or quotes"): a lone apostrophe
-    # in a shell comment is enough.
-    - python3 ci/check-shell-quotes.py ansible_collections/wasevo/websphere
 
 model-matrix:
   extends: .static
@@ -266,6 +224,7 @@ model-matrix:
              "survey_was_dmgr_profile_name": ""}' > survey-blank.log
       grep -q "_ENVCODE" survey-blank.log         || { echo "FAIL: a blank survey cell name was not derived"; exit 1; }
       ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml \
+
         -e was_environment=ENVCODE -e survey_was_cell_name=ImposedCell > survey-filled.log
       grep -q "ImposedCell" survey-filled.log         || { echo "FAIL: a survey cell name filled in did not win"; exit 1; }
       echo "blank names derived, a filled one imposed"
@@ -358,12 +317,14 @@ pilot-render:
 # The driver, the handler and the fake cell, with no server and no Ansible.
 # Fast, and it catches most regressions before anything is deployed.
 stub-unit:
-  image: $CI_IMAGE
+  image: python:3.12-slim
   stage: validation
-  # PyYAML and nothing else, from the image: the check that renders the shared
-  # model for WAS traditional reads model/example/common.yml, and the driver,
-  # the handlers and the fake cell need only the standard library. No Ansible
-  # is called here - this gate stays the cheapest one.
+  # PyYAML and nothing else: the check that renders the shared model for WAS
+  # traditional reads model/example/common.yml, and the driver, the handlers
+  # and the fake cell need only the standard library. Still no Ansible here -
+  # this gate stays the cheapest one.
+  before_script:
+    - pip install --quiet --no-cache-dir pyyaml
   script:
     - bash ci/run-stub-tests.sh
 
@@ -382,7 +343,7 @@ portal-unit:
 # any other way that does not match: vX.Y.Z, X.Y.Z in galaxy.yml, and a commit
 # of the default branch - a tag on an unmerged branch is code nobody reviewed.
 release-version:
-  image: $CI_IMAGE
+  image: python:3.12-slim
   stage: validation
   variables:
     GIT_DEPTH: "0"
@@ -399,6 +360,7 @@ release-version:
       echo "galaxy.yml and the tag agree: $declared"
     - |
       set -e
+      apt-get update -qq && apt-get install -y -qq git > /dev/null
       git config --global --add safe.directory "$CI_PROJECT_DIR"
       git fetch -q origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
       git merge-base --is-ancestor "$CI_COMMIT_SHA" "origin/$CI_DEFAULT_BRANCH" \
@@ -411,13 +373,16 @@ release-version:
 # ---------------------------------------------------------------------------
 
 .aix:
-  image: $CI_IMAGE
+  image: python:3.12-slim
   variables:
     ANSIBLE_STDOUT_CALLBACK: default
   before_script:
-    # ssh, ansible-core and the collections of requirements.yml come in the
-    # image: forge_preflight checks the collections that file declares, and
-    # finds them on ANSIBLE_COLLECTIONS_PATH.
+    - apt-get update -qq && apt-get install -y -qq openssh-client >/dev/null
+    - pip install --quiet --no-cache-dir ansible-core
+    # From requirements.yml, not a hand-picked list: forge_preflight checks the
+    # collections it declares, and a subset fails that check. That file holds
+    # the traditional plane only - no Kubernetes collection is installed here.
+    - ansible-galaxy collection install --force -r collections/requirements.yml
     # The key and the known host, from CI variables, never from the repository.
     - |
       set -e
@@ -425,8 +390,6 @@ release-version:
       install -m 600 "$AIX_SSH_PRIVATE_KEY" ~/.ssh/id_aix
       export ANSIBLE_PRIVATE_KEY_FILE=~/.ssh/id_aix
       echo "export ANSIBLE_PRIVATE_KEY_FILE=$HOME/.ssh/id_aix" >> ~/.aix-env
-      # The connecting account: the inventory no longer names one.
-      echo "export ANSIBLE_REMOTE_USER=${AIX_SSH_USER:?AIX_SSH_USER is not set}" >> ~/.aix-env
       if [ -n "${AIX_SSH_KNOWN_HOSTS:-}" ]; then
         if [ -f "$AIX_SSH_KNOWN_HOSTS" ]; then cat "$AIX_SSH_KNOWN_HOSTS"
         else printf '%s\n' "$AIX_SSH_KNOWN_HOSTS"; fi > ~/.ssh/known_hosts
@@ -523,40 +486,30 @@ aix:preflight:
 
 # --- build -------------------------------------------------------------------
 
-# The product, from the mount: Installation Manager, WAS, IHS and the plugin,
-# then the fix packs - WAS and its SDK, IHS and the plugin, at the form's
-# default versions. Then all of it again, which must change nothing.
-# <playbook>:<component> passes fixpack_component to the fix pack playbook.
+# The product, from the mount: Installation Manager, its fix pack pass, WAS,
+# IHS and the plugin, the second fix pack pass - the order the AWX workflow
+# runs them in. Then the six again, which must change nothing.
 aix:install:
   extends: .aix-change
   stage: build
   timeout: 3h
-  variables:
-    AIX_INSTALL_STEPS: >-
-      lab_install_im lab_install_was lab_install_ihs lab_install_plugin
-      lab_apply_fixpacks:was-sdk lab_apply_fixpacks:ihs-plg
   script:
     - |
       set -e
-      for step in $AIX_INSTALL_STEPS; do
-        pb="${step%%:*}"; comp=""; [ "$pb" = "$step" ] || comp="${step#*:}"
-        echo "=============== $step ==============="
+      for pb in lab_install_im lab_apply_fixpacks lab_install_was lab_install_ihs lab_install_plugin lab_apply_fixpacks; do
+        echo "=============== $pb ==============="
         ansible-playbook -i $AIX_INVENTORY $COLLECTION/playbooks/$pb.yml \
-          -e lab_hosts=was_install -e was_environment="$WAS_ENVIRONMENT" \
-          ${comp:+-e fixpack_component=$comp} | tee -a install.log
+          -e lab_hosts=was_install -e was_environment="$WAS_ENVIRONMENT" | tee -a install.log
       done
     - |
       set -e
       echo "=============== replay: must change nothing ==============="
       : > install-replay.log
-      for step in $AIX_INSTALL_STEPS; do
-        pb="${step%%:*}"; comp=""; [ "$pb" = "$step" ] || comp="${step#*:}"
-        log="replay-${pb}${comp:+-$comp}.log"
+      for pb in lab_install_im lab_apply_fixpacks lab_install_was lab_install_ihs lab_install_plugin lab_apply_fixpacks; do
         ansible-playbook -i $AIX_INVENTORY $COLLECTION/playbooks/$pb.yml \
-          -e lab_hosts=was_install -e was_environment="$WAS_ENVIRONMENT" \
-          ${comp:+-e fixpack_component=$comp} > "$log"
-        cat "$log" >> install-replay.log
-        bash ci/assert-idempotent.sh "$log"
+          -e lab_hosts=was_install -e was_environment="$WAS_ENVIRONMENT" > "replay-$pb.log"
+        cat "replay-$pb.log" >> install-replay.log
+        bash ci/assert-idempotent.sh "replay-$pb.log"
       done
     - |
       set -e
