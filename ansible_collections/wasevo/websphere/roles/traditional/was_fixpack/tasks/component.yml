@@ -208,7 +208,7 @@
         d="{{ im_agent_data_dir | default('') }}"
         if [ -z "$d" ]; then
           # The last cic.appDataLocation line, by sed alone: no pipe, since
-          # AIX's /bin/sh (ksh88) has no pipefail to guard one.
+          # /bin/sh on AIX (ksh88) has no pipefail to guard one.
           ini="{{ im_installer_cmd | dirname | dirname }}/configuration/config.ini"
           d=$(sed -n '/^cic.appDataLocation=/h; ${x;s/^cic.appDataLocation=//p;}' "$ini")
           case "$d" in @user.home*) d="$HOME${d#@user.home}" ;; esac
