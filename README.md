@@ -395,17 +395,20 @@ more to recover than a refused playbook.
 
 ## 15. CI: validation, build and deploy on the AIX server
 
-No Kubernetes anywhere in the pipeline. [`.gitlab-ci.yml`](.gitlab-ci.yml) has three stages, in the order a WAS installation on a physical AIX server can go wrong:
+No Kubernetes anywhere in the pipeline. [`.gitlab-ci.yml`](.gitlab-ci.yml) has three stages, in the order a WAS installation on a physical AIX server can go wrong, after the one that builds its image:
 
 | Stage | Jobs | What it proves |
 |---|---|---|
+| **image** | `ci-image` *(when needed)* | Builds [`ci/image/Dockerfile`](ci/image/Dockerfile) with kaniko and pushes it to the project's registry as `$CI_IMAGE`: ansible-core, ansible-lint, yamllint, PyYAML, git, ssh and the collections of `collections/requirements.yml`. Runs only when the Dockerfile or `requirements.yml` changes, or with `BUILD_CI_IMAGE=1` |
 | **validation** | `yamllint`, `ansible-lint`, `syntax`, `model-matrix`, `pilot-render`, `stub-unit`, `portal-unit` | The static gates, with no server: the model refuses invalid product × JDK pairs and production without acknowledgement, the whole traditional chain works against a fake cell, the portal logic holds |
 | | `aix:mount` | On ServeurAIX, read-only: the **binaries mount point** is a mount point, of the declared type, readable, and carries the Installation Manager archive and a WAS repository |
 | | `aix:preflight` | The forge preflight on ServeurAIX: AIX filesets (`lslpp`), the AIX Toolbox commands on the default `PATH`, free space |
 | **build** | `aix:install` | Installation Manager, its fix pack pass, WAS, WAS's fix pack pass — read from the mount. Then the four **replayed**: every replay must report `changed=0` (`ci/assert-idempotent.sh`) |
 | **deploy** | `aix:cell` *(manual)* | A check run of the profiles, then the deployment manager and the federated node, the cluster, its members, started — and replayed, `changed=0` again. The administrative password must appear in no log |
 
-The server jobs reach ServeurAIX over SSH from a plain `python:3.12-slim` image with `inventories/aix`. They are **skipped, not failed**, when `AIX_SSH_PRIVATE_KEY` is absent, so a fork still gets the static gates. Build and deploy run on the default branch only, one pipeline at a time (`resource_group: serveur-aix`): two pipelines installing on one server would contend for Installation Manager's lock.
+**No job downloads anything.** Every Python job runs in `$CI_IMAGE` (`$CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG`): no `pip install`, no `apt-get`, no `ansible-galaxy collection install`, and `ansible-lint --offline`. Only `ci-image` reaches pypi.org and galaxy.ansible.com, and only when what the image holds changes; bump `CI_IMAGE_TAG` in the same commit. The project's Container Registry must be enabled (Settings > General > Visibility). To run from another image — an internal registry, AWX's Execution Environment with ansible-lint and yamllint added — set `CI_IMAGE` in the CI/CD variables; behind a TLS-intercepting proxy, `CI_IMAGE_GALAXY_OPTS=--ignore-certs`.
+
+The server jobs reach ServeurAIX over SSH from that image with `inventories/aix`. They are **skipped, not failed**, when `AIX_SSH_PRIVATE_KEY` is absent, so a fork still gets the static gates. Build and deploy run on the default branch only, one pipeline at a time (`resource_group: serveur-aix`): two pipelines installing on one server would contend for Installation Manager's lock.
 
 CI/CD variables, none of them in the repository:
 
@@ -2066,17 +2069,20 @@ dans un état bien plus coûteux à récupérer qu'un playbook refusé.
 
 ## 15. CI : validation, build et deploy sur le serveur AIX
 
-Aucun Kubernetes dans le pipeline. [`.gitlab-ci.yml`](.gitlab-ci.yml) a trois étapes, dans l'ordre où une installation WAS sur un serveur AIX physique peut échouer :
+Aucun Kubernetes dans le pipeline. [`.gitlab-ci.yml`](.gitlab-ci.yml) a trois étapes, dans l'ordre où une installation WAS sur un serveur AIX physique peut échouer, après celle qui construit son image :
 
 | Étape | Jobs | Ce qu'elle prouve |
 |---|---|---|
+| **image** | `ci-image` *(si besoin)* | Construit [`ci/image/Dockerfile`](ci/image/Dockerfile) avec kaniko et la pousse dans le registre du projet sous `$CI_IMAGE` : ansible-core, ansible-lint, yamllint, PyYAML, git, ssh et les collections de `collections/requirements.yml`. Ne tourne que si le Dockerfile ou `requirements.yml` change, ou avec `BUILD_CI_IMAGE=1` |
 | **validation** | `yamllint`, `ansible-lint`, `syntax`, `model-matrix`, `pilot-render`, `stub-unit`, `portal-unit` | Les contrôles statiques, sans serveur : le modèle refuse les couples produit × JDK invalides et la production non acquittée, toute la chaîne traditionnelle fonctionne contre une fausse cellule, la logique du portail tient |
 | | `aix:mount` | Sur ServeurAIX, en lecture seule : le **point de montage des binaires** est bien un point de montage, du type déclaré, lisible, et porte l'archive d'Installation Manager et un dépôt WAS |
 | | `aix:preflight` | Le preflight de la forge sur ServeurAIX : filesets AIX (`lslpp`), commandes de l'AIX Toolbox dans le `PATH` par défaut, espace libre |
 | **build** | `aix:install` | Installation Manager, sa passe de fix packs, WAS, la passe de fix packs de WAS — lus sur le montage. Puis les quatre **rejoués** : chaque rejeu doit rapporter `changed=0` (`ci/assert-idempotent.sh`) |
 | **deploy** | `aix:cell` *(manuel)* | Un run en check des profils, puis le gestionnaire de déploiement et le nœud fédéré, le cluster, ses membres, démarrés — et rejoués, `changed=0` encore. Le mot de passe d'administration ne doit apparaître dans aucun log |
 
-Les jobs serveur joignent ServeurAIX en SSH depuis une simple image `python:3.12-slim`, avec `inventories/aix`. Ils sont **sautés, pas en échec**, quand `AIX_SSH_PRIVATE_KEY` est absente : un fork garde les contrôles statiques. Build et deploy ne tournent que sur la branche par défaut, un pipeline à la fois (`resource_group: serveur-aix`) : deux pipelines installant sur un même serveur se disputeraient le verrou d'Installation Manager.
+**Aucun job ne télécharge plus rien.** Chaque job Python tourne dans `$CI_IMAGE` (`$CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG`) : ni `pip install`, ni `apt-get`, ni `ansible-galaxy collection install`, et `ansible-lint --offline`. Seul `ci-image` va sur pypi.org et galaxy.ansible.com, et seulement quand le contenu de l'image change ; incrémenter `CI_IMAGE_TAG` dans le même commit. Le Container Registry du projet doit être activé (Settings > General > Visibility). Pour utiliser une autre image — un registre interne, l'Execution Environment d'AWX complété d'ansible-lint et yamllint — définir `CI_IMAGE` dans les variables CI/CD ; derrière un proxy qui intercepte le TLS, `CI_IMAGE_GALAXY_OPTS=--ignore-certs`.
+
+Les jobs serveur joignent ServeurAIX en SSH depuis cette image, avec `inventories/aix`. Ils sont **sautés, pas en échec**, quand `AIX_SSH_PRIVATE_KEY` est absente : un fork garde les contrôles statiques. Build et deploy ne tournent que sur la branche par défaut, un pipeline à la fois (`resource_group: serveur-aix`) : deux pipelines installant sur un même serveur se disputeraient le verrou d'Installation Manager.
 
 Variables CI/CD, aucune dans le dépôt :
 
