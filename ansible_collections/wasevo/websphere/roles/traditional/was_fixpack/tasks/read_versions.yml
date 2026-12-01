@@ -4,6 +4,22 @@
 #   WAS, IHS, plugin   <home>/bin/versionInfo.sh          Version   9.0.5.23
 #   SDK                <home>/java/8.0/bin/java -version  (build 8.0.8.45 - ...)
 #
+# versionInfo.sh lists EVERY product of the home, one "Installed Product" block
+# each - Name, Version, ID - and in a WAS home the SDK comes first:
+#
+#   Name     IBM WebSphere SDK Java Technology Edition (Optional)
+#   Version  8.0.8.65
+#   ID       IBMJAVA8
+#   ...
+#   Name     IBM WebSphere Application Server Network Deployment
+#   Version  9.0.5.23
+#   ID       ND
+#
+# So the version is the one of the block whose ID is the product's
+# (fixpack_products.<product>.version_id: ND, IHS, PLG), never the first
+# Version line - which read the SDK's 8.0.8.65 as WAS's. Without that ID, the
+# first block that is not an SDK (IBMJAVA*).
+#
 # Sets _fp_state: each item of _fp_items with `installed` - the four numbers,
 # "absent" when the home does not carry the product, "?" when its output
 # could not be read.
@@ -38,7 +54,13 @@
       {%-   elif r.item.product == 'sdk' -%}
       {%-     set v = (o | regex_findall('build ([0-9]+[.][0-9]+[.][0-9]+[.][0-9]+)') + ['?']) | first -%}
       {%-   else -%}
-      {%-     set v = (o | regex_findall('(?m)^Version[ \t]+([0-9]+[.][0-9]+[.][0-9]+[.][0-9]+)') + ['?']) | first -%}
+      {%-     set blocks = o | regex_findall('(?m)^Version[ \t]+([0-9]+[.][0-9]+[.][0-9]+[.][0-9]+)[ \t]*\r?\n^ID[ \t]+([^ \t\r\n]+)') -%}
+      {%-     set want = fixpack_products[r.item.product].version_id | default('') -%}
+      {%-     set by_id = blocks | selectattr(1, 'equalto', want) | map('first') | list -%}
+      {%-     set not_sdk = blocks | rejectattr(1, 'match', 'IBMJAVA') | map('first') | list -%}
+      {#-     no block with an ID at all: the first Version line, as before -#}
+      {%-     set plain = [] if blocks else o | regex_findall('(?m)^Version[ \t]+([0-9]+[.][0-9]+[.][0-9]+[.][0-9]+)') -%}
+      {%-     set v = (by_id + not_sdk + plain + ['?']) | first -%}
       {%-   endif -%}
       {%-   set _ = out.append(r.item | combine({'installed': v, 'output': o[-400:]})) -%}
       {%- endfor -%}{{ out }}
