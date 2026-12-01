@@ -1,5 +1,6 @@
 ---
-# Unmount the IBM media share. See defaults/main.yml for what, when and why.
+# Unmount the IBM media share, on AIX. See defaults/main.yml for what, when
+# and why.
 #
 # Idempotent: a share already unmounted, with no stanza left, changes nothing.
 # A mount point carrying SOMETHING ELSE is refused, never unmounted - the
@@ -9,6 +10,17 @@
   ansible.builtin.setup:
     gather_subset: ["!all", "!min", "distribution"]
   check_mode: false
+  tags: [share, always]
+
+# umount, lsfs, fuser -cu and the /etc/filesystems stanza are AIX's: on
+# another system this role would read nothing and unmount nothing.
+- name: The target must be AIX
+  ansible.builtin.assert:
+    that:
+      - ansible_facts.os_family == 'AIX'
+    fail_msg: >-
+      {{ inventory_hostname }} is {{ ansible_facts.os_family }}, not AIX.
+      binaries_unshare unmounts the share from an AIX server only.
   tags: [share, always]
 
 - name: Read the declaration
@@ -46,13 +58,8 @@
         success_msg: >-
           {{ binaries_unshare_source }} on {{ binaries_unshare_point }}
 
-    - name: AIX
+    - name: Unmount it, and its /etc/filesystems stanza
       ansible.builtin.include_tasks: aix.yml
-      when: ansible_facts.os_family == 'AIX'
-
-    - name: Linux
-      ansible.builtin.include_tasks: linux.yml
-      when: ansible_facts.os_family != 'AIX'
 
     # rmdir, not file state=absent: it removes an EMPTY directory and nothing
     # else, so a mount point that still holds files - a share that did not

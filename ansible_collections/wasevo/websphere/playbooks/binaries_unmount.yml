@@ -1,6 +1,6 @@
 ---
-# Unmount the share that carries the IBM media - the inverse of
-# binaries_mount.yml.
+# Unmount the share that carries the IBM media from an AIX server - the
+# inverse of binaries_mount.yml. AIX only: the role refuses another system.
 #
 #   ansible-playbook -i inventories/aix \
 #       ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml

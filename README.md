@@ -446,9 +446,10 @@ All of it in **three tasks**, without fact gathering: one shell pass reads the p
 ansible-playbook -i inventories/aix     ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml
 ```
 
-- it unmounts the share, then removes the `/etc/filesystems` stanza `binaries_share` wrote — the one carrying its `ANSIBLE MANAGED` marker — so it does not come back at the next boot (on Linux, the `/etc/fstab` line of the declared share). A stanza the system administrator wrote is never touched, only reported. `binaries_unshare_permanent: false` unmounts for the running system only;
+- **AIX only**: `umount`, `lsfs`, `fuser -cu` and `/etc/filesystems`; any other system is refused;
+- it unmounts the share, then removes the `/etc/filesystems` stanza `binaries_share` wrote — the one carrying its `ANSIBLE MANAGED` marker — so it does not come back at the next boot. A stanza the system administrator wrote is never touched, only reported. `binaries_unshare_permanent: false` unmounts for the running system only;
 - it **refuses** a mount point carrying another filesystem than the declared share: it only unmounts what `binaries_share` mounts;
-- it **refuses** a busy share and names the processes holding it (`fuser -cu`): an `imcl` still running, a shell sitting in it. `-e binaries_unshare_force=true` unmounts it under them (`umount -f` on AIX, `umount -l` on Linux);
+- it **refuses** a busy share and names the processes holding it (`fuser -cu`): an `imcl` still running, a shell sitting in it. `-e binaries_unshare_force=true` unmounts it under them (`umount -f`);
 - `binaries_unshare_remove_mount_point: true` also removes the mount point, when empty (`rmdir`); `binaries_share` creates it again;
 - a local filesystem (`site_binaries_repository_type` other than `nfs`) is left alone; a replay changes nothing.
 
@@ -2138,9 +2139,10 @@ Le tout en **trois tâches**, sans collecte de faits : un passage shell lit le c
 ansible-playbook -i inventories/aix     ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml
 ```
 
-- il démonte le partage, puis retire la stanza `/etc/filesystems` écrite par `binaries_share` — celle qui porte son marqueur `ANSIBLE MANAGED` — pour qu'il ne revienne pas au prochain redémarrage (sous Linux, la ligne `/etc/fstab` du partage déclaré). Une stanza écrite par l'administrateur système n'est jamais touchée, seulement signalée. `binaries_unshare_permanent: false` démonte pour le système en cours seulement ;
+- **AIX uniquement** : `umount`, `lsfs`, `fuser -cu` et `/etc/filesystems` ; tout autre système est refusé ;
+- il démonte le partage, puis retire la stanza `/etc/filesystems` écrite par `binaries_share` — celle qui porte son marqueur `ANSIBLE MANAGED` — pour qu'il ne revienne pas au prochain redémarrage. Une stanza écrite par l'administrateur système n'est jamais touchée, seulement signalée. `binaries_unshare_permanent: false` démonte pour le système en cours seulement ;
 - il **refuse** un point de montage qui porte un autre système de fichiers que le partage déclaré : il ne démonte que ce que `binaries_share` monte ;
-- il **refuse** un partage occupé et nomme les processus qui le tiennent (`fuser -cu`) : un `imcl` encore en cours, un shell positionné dedans. `-e binaries_unshare_force=true` le démonte sous eux (`umount -f` sur AIX, `umount -l` sous Linux) ;
+- il **refuse** un partage occupé et nomme les processus qui le tiennent (`fuser -cu`) : un `imcl` encore en cours, un shell positionné dedans. `-e binaries_unshare_force=true` le démonte sous eux (`umount -f`) ;
 - `binaries_unshare_remove_mount_point: true` retire aussi le point de montage, s'il est vide (`rmdir`) ; `binaries_share` le recrée ;
 - un système de fichiers local (`site_binaries_repository_type` autre que `nfs`) est laissé tel quel ; un rejeu ne change rien.
 
