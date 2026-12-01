@@ -1,0 +1,141 @@
+---
+# AIX: umount, then the /etc/filesystems stanza binaries_share wrote.
+#
+# AIX's mount prints one line per filesystem:
+#   <node> <mounted> <mounted over> <vfs> <date> <options>   for a remote one
+#          <mounted> <mounted over> <vfs> <date> <options>   for a local one
+# so a remote filesystem has the mount point in field 3, a local one in field 2.
+
+- name: What is mounted on the mount point now
+  ansible.builtin.shell:
+    cmd: >-
+      mount | awk -v p="{{ binaries_unshare_point }}"
+      '$3 == p { print $1 ":" $2; exit } $2 == p { print "local:" $1; exit }'
+  register: binaries_unshare_now
+  changed_when: false
+  check_mode: false
+
+- name: Read it
+  ansible.builtin.set_fact:
+    binaries_unshare_mounted: "{{ binaries_unshare_now.stdout | trim | length > 0 }}"
+    binaries_unshare_mounted_from: "{{ binaries_unshare_now.stdout | trim | regex_replace('/+$', '') }}"
+
+# Never unmount what binaries_share did not mount.
+- name: Refuse when the mount point carries something else
+  ansible.builtin.fail:
+    msg: >-
+      {{ binaries_unshare_point }} is mounted from
+      {{ binaries_unshare_mounted_from }}, not from the declared share
+      {{ binaries_unshare_source }}. This role only unmounts what
+      binaries_share mounts. Either the inventory is wrong
+      (site_binaries_repository), or that filesystem is somebody else's.
+  when:
+    - binaries_unshare_mounted | bool
+    - binaries_unshare_mounted_from != binaries_unshare_source
+
+# ---------------------------------------------------------------------------
+# Unmount
+# ---------------------------------------------------------------------------
+
+# ansible.posix.mount does not support AIX: the command is the only way.
+- name: Unmount it
+  ansible.builtin.command:  # noqa: command-instead-of-module
+    cmd: "umount {{ '-f ' if (binaries_unshare_force | bool) else '' }}{{ binaries_unshare_point }}"
+  become: true
+  # Root, through sudo su -: this task changes the system, not WebSphere.
+  vars:
+    wasevo_become_as: root
+  register: binaries_unshare_umount
+  changed_when: binaries_unshare_umount.rc == 0
+  failed_when: false
+  when: binaries_unshare_mounted | bool
+
+# A busy share: name who holds it, then refuse. fuser -c reports on the whole
+# filesystem mounted there, -u adds the login name to each process id.
+- name: The share is busy
+  when:
+    - binaries_unshare_mounted | bool
+    - not ansible_check_mode
+    - binaries_unshare_umount.rc | default(0) != 0
+  block:
+
+    - name: Who holds it
+      ansible.builtin.shell:
+        cmd: fuser -cu "{{ binaries_unshare_point }}" 2>&1
+      become: true
+      vars:
+        wasevo_become_as: root
+      register: binaries_unshare_fuser
+      changed_when: false
+      failed_when: false
+
+    - name: Refuse a busy share
+      ansible.builtin.fail:
+        msg: >-
+          umount {{ binaries_unshare_point }} failed:
+          {{ binaries_unshare_umount.stderr | default('') | trim }}.
+          Holding it - process id and login: {{ binaries_unshare_fuser.stdout | default('') | trim }}.
+          Stop them (an imcl still running, a shell cd'ed into it), or replay
+          with binaries_unshare_force=true, which unmounts it under them.
+
+# ---------------------------------------------------------------------------
+# Permanent: the /etc/filesystems stanza
+# ---------------------------------------------------------------------------
+
+- name: Persistence
+  when: binaries_unshare_permanent | bool
+  block:
+
+    # /etc/filesystems comments start with '*', hence the marker - the one
+    # binaries_share writes. Absent already: nothing changes.
+    - name: Remove the stanza binaries_share wrote
+      ansible.builtin.blockinfile:
+        path: /etc/filesystems
+        marker: "* {mark} ANSIBLE MANAGED - binaries share {{ binaries_unshare_point }}"
+        state: absent
+        backup: true
+      become: true
+      # Root, through sudo su -: this task changes the system, not WebSphere.
+      vars:
+        wasevo_become_as: root
+
+    # Read after the removal: what is still there is not this role's.
+    - name: Is there a stanza for the mount point still
+      ansible.builtin.command:
+        cmd: lsfs -c "{{ binaries_unshare_point }}"
+      register: binaries_unshare_lsfs
+      changed_when: false
+      failed_when: false
+      check_mode: false
+
+    - name: Report a stanza that is not this role's
+      ansible.builtin.debug:
+        msg: >-
+          /etc/filesystems still has a stanza for {{ binaries_unshare_point }}
+          that binaries_share did not write - left as it is. If it says
+          mount = true, the share comes back at the next boot: rmnfsmnt -f
+          {{ binaries_unshare_point }} removes it, or smitty rmnfsmnt.
+      when: binaries_unshare_lsfs.rc == 0
+
+# ---------------------------------------------------------------------------
+# Verify
+# ---------------------------------------------------------------------------
+
+- name: Unmounted, verified
+  ansible.builtin.shell:
+    cmd: >-
+      mount | awk -v p="{{ binaries_unshare_point }}" '$3 == p || $2 == p { print; exit }'
+  register: binaries_unshare_after
+  changed_when: false
+  check_mode: false
+  failed_when: binaries_unshare_after.stdout | trim | length > 0
+  when: not ansible_check_mode
+
+- name: Report
+  ansible.builtin.debug:
+    msg: >-
+      {{ binaries_unshare_point }}:
+      {{ ('unmounted now' ~ (' (forced)' if binaries_unshare_force | bool else ''))
+         if (binaries_unshare_mounted | bool) else 'was not mounted' }}
+      {{ '; no stanza of this role left in /etc/filesystems' if (binaries_unshare_permanent | bool)
+         else '; /etc/filesystems left as it is' }}

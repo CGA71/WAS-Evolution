@@ -1,0 +1,68 @@
+---
+# Unmount the IBM media share. See defaults/main.yml for what, when and why.
+#
+# Idempotent: a share already unmounted, with no stanza left, changes nothing.
+# A mount point carrying SOMETHING ELSE is refused, never unmounted - the
+# mirror of binaries_share, which refuses to mount over it.
+
+- name: Gather what the unmount needs
+  ansible.builtin.setup:
+    gather_subset: ["!all", "!min", "distribution"]
+  check_mode: false
+  tags: [share, always]
+
+- name: Read the declaration
+  ansible.builtin.set_fact:
+    binaries_unshare_type: "{{ site_binaries_repository_type | default('nfs') | trim | lower }}"
+    binaries_unshare_point: "{{ was_install_binaries_base_dir | regex_replace('/+$', '') }}"
+    binaries_unshare_source: "{{ (site_binaries_repository | default('')) | regex_replace('/+$', '') }}"
+  tags: [share, always]
+
+- name: A local filesystem has nothing to unmount
+  ansible.builtin.debug:
+    msg: >-
+      site_binaries_repository_type is {{ binaries_unshare_type }}:
+      {{ binaries_unshare_point }} is a local filesystem, not a share. Nothing
+      to unmount - and this role does not unmount a local filesystem.
+  when: binaries_unshare_type != 'nfs'
+  tags: [share]
+
+- name: Unmount the share
+  when: binaries_unshare_type == 'nfs'
+  tags: [share]
+  block:
+
+    - name: The share must be declared as <server>:<export>
+      ansible.builtin.assert:
+        that:
+          - binaries_unshare_source is match('^[^:/]+:/')
+          - binaries_unshare_point is match('^/.+')
+        fail_msg: >-
+          site_binaries_repository is "{{ site_binaries_repository | default('') }}"
+          and was_install_binaries_base_dir "{{ was_install_binaries_base_dir | default('') }}".
+          The share is declared as <server>:<export> - nas01:/export/ibm - and
+          mounted on an absolute path, in inventories/<site>/group_vars/all/
+          (00_site.yml and 20_paths.yml).
+        success_msg: >-
+          {{ binaries_unshare_source }} on {{ binaries_unshare_point }}
+
+    - name: AIX
+      ansible.builtin.include_tasks: aix.yml
+      when: ansible_facts.os_family == 'AIX'
+
+    - name: Linux
+      ansible.builtin.include_tasks: linux.yml
+      when: ansible_facts.os_family != 'AIX'
+
+    # rmdir, not file state=absent: it removes an EMPTY directory and nothing
+    # else, so a mount point that still holds files - a share that did not
+    # come off, a copy made by hand - is left alone.
+    - name: Remove the mount point, when asked and empty
+      ansible.builtin.command:
+        cmd: rmdir "{{ binaries_unshare_point }}"
+        removes: "{{ binaries_unshare_point }}"
+      become: true
+      # Root, through sudo su -: this task changes the system, not WebSphere.
+      vars:
+        wasevo_become_as: root
+      when: binaries_unshare_remove_mount_point | bool

@@ -192,6 +192,7 @@ syntax:
     - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/family_3_enterprise.yml -e was_environment=SYNTAX
     # The AIX server: the mount check and the install chain.
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/binaries_mount.yml
+    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/binaries_unmount.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/binaries_mount_check.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_jvm_stop.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_jvm_start.yml
@@ -483,7 +484,10 @@ release-version:
 # mount, the /etc/filesystems stanza), so it is an .aix-change job: the default
 # branch only. A replay changes nothing; the run must say so, or the mount is
 # being redone each time, which means it does not survive. See
-# roles/binaries_share.
+# roles/binaries_share. Then the unmount, in CHECK mode only: it reads the
+# mount the same way, says it would unmount the declared share and unmounts
+# nothing - every job after this one reads from the share. See
+# roles/binaries_unshare.
 aix:share:
   extends: .aix-change
   stage: validation
@@ -492,9 +496,10 @@ aix:share:
     - ansible-playbook -i $AIX_INVENTORY $COLLECTION/playbooks/binaries_mount.yml > share-replay.log
     - cat share-replay.log
     - bash ci/assert-idempotent.sh share-replay.log
+    - ansible-playbook -i $AIX_INVENTORY $COLLECTION/playbooks/binaries_unmount.yml --check | tee unshare-check.log
   artifacts:
     when: always
-    paths: [share.log, share-replay.log]
+    paths: [share.log, share-replay.log, unshare-check.log]
     expire_in: 1 week
 
 # The mount point that holds the IBM binaries, before anything reads it.

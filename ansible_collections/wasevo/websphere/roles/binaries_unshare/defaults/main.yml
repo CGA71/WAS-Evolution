@@ -1,0 +1,45 @@
+---
+# Unmount the share that carries the IBM media - the exact inverse of
+# binaries_share, and nothing more.
+#
+# When: the server is decommissioned, the share moves to another export
+# (unmount, change site_binaries_repository, mount again), or the media is no
+# longer wanted on a server once it is built. Never inside the build workflow:
+# every install and fix pack job reads from the share.
+#
+# WHAT IS UNMOUNTED, FROM THE INVENTORY - the same declaration binaries_share
+# mounts, no second one:
+#
+#   site_binaries_repository        <server>:<export>, e.g. nas01:/export/ibm
+#   site_binaries_repository_type   nfs; jfs2 or none: a local filesystem,
+#                                   nothing to unmount
+#   was_install_binaries_base_dir   the mount point, e.g. /mnt/binaries
+#
+# What the role refuses, rather than guesses:
+#
+#   - a mount point carrying ANOTHER filesystem than the declared share: it is
+#     somebody's, and this role only unmounts what binaries_share mounts;
+#   - a busy share (a process has a file open or its working directory on it,
+#     an imcl still running, a shell cd'ed into it): it names the processes,
+#     and kills nothing - unless binaries_unshare_force says so.
+#
+# Unmounting needs root: become, as binaries_share - see its defaults.
+#
+# A replay changes nothing: a share no longer mounted, and no stanza left,
+# is the state this role leaves.
+
+# Also forget the share across a reboot: on AIX remove the /etc/filesystems
+# stanza binaries_share wrote (its ANSIBLE MANAGED marker), on Linux the
+# /etc/fstab line. A stanza the system administrator wrote is never touched,
+# only reported - it would mount the share again at the next boot. False
+# unmounts for the running system only.
+binaries_unshare_permanent: true
+
+# Unmount a busy share anyway: umount -f on AIX, the lazy umount -l on Linux.
+# The processes holding it keep running and get I/O errors on their next read.
+# Off by default: a refused job that names the processes is the better outcome.
+binaries_unshare_force: false
+
+# Remove the mount point directory once the share is off, when it is empty.
+# binaries_share creates it again when it is missing.
+binaries_unshare_remove_mount_point: false
