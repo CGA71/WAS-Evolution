@@ -41,16 +41,22 @@ fixpack_products:
   was:
     label: WAS ND
     offering: com.ibm.websphere.ND.v90
+    # The ID of its block in versionInfo.sh, which lists the SDK too.
+    version_id: ND
     features: core.feature,ejbdeploy,embeddablecontainer,thinclient
     repository: WAS
   ihs:
     label: IBM HTTP Server
     offering: com.ibm.websphere.IHS.v90
+    # The ID of its block in versionInfo.sh, which lists the SDK too.
+    version_id: IHS
     features: core.feature
     repository: IHSPLG
   plg:
     label: Web server plugin
     offering: com.ibm.websphere.PLG.v90
+    # The ID of its block in versionInfo.sh, which lists the SDK too.
+    version_id: PLG
     features: core.feature
     repository: IHSPLG
   sdk:
