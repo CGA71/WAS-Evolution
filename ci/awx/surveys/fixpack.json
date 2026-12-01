@@ -4,9 +4,9 @@
   "spec": [
     {
       "question_name": "Component",
-      "question_description": "was: WAS ND. sdk: the Java SDK of the WAS home. was-sdk: both. ihs: IBM HTTP Server. plg: the web server plugin. ihs-plg: both.",
+      "question_description": "One or several. was: WAS ND. sdk: the Java SDK of the WAS home. was-sdk: both. ihs: IBM HTTP Server. plg: the web server plugin. ihs-plg: both.",
       "variable": "fixpack_component",
-      "type": "multiplechoice",
+      "type": "multiselect",
       "required": true,
       "min": 0,
       "max": 1024,
