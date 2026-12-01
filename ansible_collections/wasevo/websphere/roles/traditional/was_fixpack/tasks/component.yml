@@ -17,9 +17,33 @@
 # Nothing is stopped: the job refuses while a java or an httpd of a home to
 # update still runs. Job type Check: the plan and the response files, no imcl.
 
+# One component, one value. Written as a YAML list in the extra vars -
+# "fixpack_component: [was-sdk]" or "- was-sdk" on the line below - it reached
+# the role as a list: Ansible turns "['was-sdk']" back into one, and the
+# membership test below failed on "unhashable type: 'list'". A list of one is
+# taken as its value; a longer one is refused, since one run patches one
+# component.
+- name: The component must be one value, not a list of several
+  ansible.builtin.assert:
+    that:
+      - fixpack_component is string or fixpack_component is not iterable
+        or fixpack_component | length <= 1
+    fail_msg: >-
+      fixpack_component is a list ({{ fixpack_component | join(', ') }}): it
+      takes ONE value - was, sdk, was-sdk, ihs, plg or ihs-plg. was-sdk covers
+      WAS and its SDK, ihs-plg IHS and the plugin; for anything else, one run
+      per component. In the extra vars: fixpack_component: was-sdk
+    quiet: true
+  when: fixpack_component is defined
+
 - name: The form's answers
   ansible.builtin.set_fact:
-    _fp_component: "{{ fixpack_component | default('', true) | string | trim | lower }}"
+    _fp_component: >-
+      {{ ((fixpack_component | first | default(''))
+          if (fixpack_component is iterable and fixpack_component is not string
+              and fixpack_component is not mapping)
+          else (fixpack_component | default('', true)))
+         | string | trim | lower }}
     _fp_versions:
       was: "{{ fixpack_was_version | string | trim | regex_replace('^[Ff][Pp]', '') }}"
       ihs: "{{ fixpack_ihs_version | string | trim | regex_replace('^[Ff][Pp]', '') }}"
