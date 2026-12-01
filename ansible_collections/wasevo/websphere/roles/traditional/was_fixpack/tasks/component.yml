@@ -32,20 +32,35 @@
       ihs: ["{{ fixpack_ihs_home | default('', true) | string | trim | regex_replace('/+$', '') }}"]
       plg: ["{{ fixpack_plg_home | default('', true) | string | trim | regex_replace('/+$', '') }}"]
 
+# fixpack_components, with an s, is not a variable of this role: set as an
+# extra var - on the AWX workflow, it reaches every node - it would be ignored
+# without a word while the job patched the default component.
+- name: Refuse fixpack_components, the form's variable is fixpack_component
+  ansible.builtin.assert:
+    that:
+      - fixpack_components is not defined
+    fail_msg: >-
+      fixpack_components is set ({{ fixpack_components | default('') }}), but
+      this role reads fixpack_component, singular, one value among
+      {{ fixpack_component_catalog.keys() | join(', ') }} - was-sdk for WAS
+      and its SDK, ihs-plg for IHS and the plugin. Rename it in the extra
+      vars of the workflow or of the template.
+    quiet: true
+
 - name: The component must be one the form offers
   ansible.builtin.assert:
     that:
-      - _fp_component in fixpack_components
+      - _fp_component in fixpack_component_catalog
     fail_msg: >-
       Component "{{ _fp_component }}" - choose one of
-      {{ fixpack_components.keys() | join(', ') }}.
+      {{ fixpack_component_catalog.keys() | join(', ') }}.
     quiet: true
 
 - name: What the component means on this server
   ansible.builtin.set_fact:
     _fp_items: >-
       {%- set out = [] -%}
-      {%- for p in fixpack_components[_fp_component] -%}
+      {%- for p in fixpack_component_catalog[_fp_component] -%}
       {%-   for h in _fp_homes[p if p in ['ihs', 'plg'] else 'was'] -%}
       {%-     set _ = out.append({'product': p, 'home': h, 'version': _fp_versions[p]}) -%}
       {%-   endfor -%}
