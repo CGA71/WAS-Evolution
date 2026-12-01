@@ -438,6 +438,22 @@ The same checks run inside `forge_preflight`. `forge_binaries_require_mount: fal
 
 All of it in **three tasks**, without fact gathering: one shell pass reads the path, `df -P`, the filesystem type and the read permission; one `find` looks for every medium at once; one verdict lists **every** problem found, not the first. The job used to take eighteen tasks for the same answer and stopped at the first failure, so an operator fixed one problem per run.
 
+### Unmounting the share
+
+[`binaries_unmount.yml`](ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml) (role [`binaries_unshare`](ansible_collections/wasevo/websphere/roles/binaries_unshare/defaults/main.yml), as root through `sudo su -`) is the exact inverse of `binaries_mount.yml`, from the same declaration — `site_binaries_repository`, `site_binaries_repository_type`, `was_install_binaries_base_dir`:
+
+```sh
+ansible-playbook -i inventories/aix     ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml
+```
+
+- it unmounts the share, then removes the `/etc/filesystems` stanza `binaries_share` wrote — the one carrying its `ANSIBLE MANAGED` marker — so it does not come back at the next boot (on Linux, the `/etc/fstab` line of the declared share). A stanza the system administrator wrote is never touched, only reported. `binaries_unshare_permanent: false` unmounts for the running system only;
+- it **refuses** a mount point carrying another filesystem than the declared share: it only unmounts what `binaries_share` mounts;
+- it **refuses** a busy share and names the processes holding it (`fuser -cu`): an `imcl` still running, a shell sitting in it. `-e binaries_unshare_force=true` unmounts it under them (`umount -f` on AIX, `umount -l` on Linux);
+- `binaries_unshare_remove_mount_point: true` also removes the mount point, when empty (`rmdir`); `binaries_share` creates it again;
+- a local filesystem (`site_binaries_repository_type` other than `nfs`) is left alone; a replay changes nothing.
+
+It is **not** a node of the workflow — every install and fix pack node reads from the share — but a template of its own, "WAS AIX - Binaries share: unmount", made by `apply-cell-workflow.sh`: for a server being decommissioned, or a share moving to another export (unmount, change `site_binaries_repository`, mount again). The pipeline runs it in **check mode** only, in `aix:share` after the mount: it reads the mount, says it would unmount it, and unmounts nothing.
+
 ## 16. The AIX server: ServeurAIX
 
 One physical AIX server carries the whole ND cell: a deployment manager and a federated node, both on the same LPAR. [`inventories/aix`](inventories/aix/hosts.yml) declares it as three entries pointing at the same `ansible_host`, for the reasons given in section 17:
@@ -1463,6 +1479,8 @@ bash ci/awx/apply-templates.sh            # the configuration templates 9-23, ap
 | 6. Cluster · 7. Cluster members · 8. Start | | `config_dmgr_hosts: dmgr` |
 | 9 – 24 | J2C, JDBC, shared libraries, SIBus, JMS, transactions, EJB, CDI, JPA, SSL, security, policy sets, dynamic cache, logging, PMI, log root (`traditional_log_root.yml`) | by `apply-templates.sh` |
 
+Outside the chain, on the same inventory: **WAS AIX - Binaries share: unmount** (`binaries_unmount.yml`, role `binaries_unshare`), launched alone — a node of it would take the media away from every node after it.
+
 Made by hand in AWX, once: the machine credential "ServeurAIX (ansible)" (the WAS account's SSH key) and a credential of the type "WAS administrative user", which `apply-templates.sh` creates. Until that credential exists, the templates that need it ask for it at launch.
 
 ### What AWX holds is declared, not clicked
@@ -2111,6 +2129,22 @@ ansible-playbook -i inventories/aix \
 Les mêmes contrôles tournent dans `forge_preflight`. `forge_binaries_require_mount: false` accepte un répertoire rempli à la main.
 
 Le tout en **trois tâches**, sans collecte de faits : un passage shell lit le chemin, `df -P`, le type de système de fichiers et le droit de lecture ; un seul `find` cherche tous les médias ; un verdict unique liste **tous** les problèmes trouvés, pas le premier. Le job prenait dix-huit tâches pour la même réponse et s'arrêtait au premier échec, si bien qu'un exploitant corrigeait un problème par lancement.
+
+### Démonter le partage
+
+[`binaries_unmount.yml`](ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml) (rôle [`binaries_unshare`](ansible_collections/wasevo/websphere/roles/binaries_unshare/defaults/main.yml), en root par `sudo su -`) est l'inverse exact de `binaries_mount.yml`, à partir de la même déclaration — `site_binaries_repository`, `site_binaries_repository_type`, `was_install_binaries_base_dir` :
+
+```sh
+ansible-playbook -i inventories/aix     ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml
+```
+
+- il démonte le partage, puis retire la stanza `/etc/filesystems` écrite par `binaries_share` — celle qui porte son marqueur `ANSIBLE MANAGED` — pour qu'il ne revienne pas au prochain redémarrage (sous Linux, la ligne `/etc/fstab` du partage déclaré). Une stanza écrite par l'administrateur système n'est jamais touchée, seulement signalée. `binaries_unshare_permanent: false` démonte pour le système en cours seulement ;
+- il **refuse** un point de montage qui porte un autre système de fichiers que le partage déclaré : il ne démonte que ce que `binaries_share` monte ;
+- il **refuse** un partage occupé et nomme les processus qui le tiennent (`fuser -cu`) : un `imcl` encore en cours, un shell positionné dedans. `-e binaries_unshare_force=true` le démonte sous eux (`umount -f` sur AIX, `umount -l` sous Linux) ;
+- `binaries_unshare_remove_mount_point: true` retire aussi le point de montage, s'il est vide (`rmdir`) ; `binaries_share` le recrée ;
+- un système de fichiers local (`site_binaries_repository_type` autre que `nfs`) est laissé tel quel ; un rejeu ne change rien.
+
+Ce n'est **pas** un nœud du workflow — chaque nœud d'installation et de fix pack lit le partage — mais un template à part, « WAS AIX - Binaries share: unmount », créé par `apply-cell-workflow.sh` : pour un serveur qu'on décommissionne, ou un partage qui change d'export (démonter, changer `site_binaries_repository`, remonter). Le pipeline ne le lance qu'en **mode check**, dans `aix:share` après le montage : il lit le montage, dit qu'il le démonterait, et ne démonte rien.
 
 ## 16. Le serveur AIX : ServeurAIX
 
@@ -3177,6 +3211,8 @@ bash ci/awx/apply-templates.sh            # les templates de configuration 9-23,
 | 5. Profils | `lab_create_profiles.yml` | gestionnaire de déploiement, puis nœud fédéré |
 | 6. Cluster · 7. Membres · 8. Démarrage | | `config_dmgr_hosts: dmgr` |
 | 9 – 24 | J2C, JDBC, bibliothèques partagées, SIBus, JMS, transactions, EJB, CDI, JPA, SSL, sécurité, policy sets, cache dynamique, logging, PMI, racine des logs (`traditional_log_root.yml`) | par `apply-templates.sh` |
+
+Hors de la chaîne, sur le même inventaire : **WAS AIX - Binaries share: unmount** (`binaries_unmount.yml`, rôle `binaries_unshare`), lancé seul — en nœud, il retirerait les médias à tous les nœuds suivants.
 
 Créés à la main dans AWX, une fois : la credential machine « ServeurAIX (ansible) » (la clé SSH du compte WAS) et une credential du type « WAS administrative user », que `apply-templates.sh` crée. Tant qu'elle n'existe pas, les templates qui en ont besoin la demandent au lancement.
 
