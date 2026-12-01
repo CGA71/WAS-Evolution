@@ -57,7 +57,11 @@ fixpack_products:
     features: com.ibm.sdk.8
     repository: SDK
 
-fixpack_components:
+# The catalogue of the form's components: what each one updates. Not an input:
+# its name is the role's own on purpose. It was fixpack_components, one letter
+# away from the form's fixpack_component, and an extra var of that name set on
+# the AWX workflow replaced the whole catalogue with a list.
+fixpack_component_catalog:
   was: [was]
   sdk: [sdk]
   was-sdk: [was, sdk]
