@@ -3,9 +3,11 @@ galaxy_info:
   role_name: binaries_unshare
   author: neo
   description: >-
-    Unmount the NFS share carrying the IBM media from the installation target,
-    and forget it across reboots (AIX /etc/filesystems, Linux /etc/fstab) -
+    Unmount the NFS share carrying the IBM media from an AIX installation
+    target, and forget it across reboots (its /etc/filesystems stanza) -
     the inverse of binaries_share.
   license: Apache-2.0
   min_ansible_version: "2.15"
+  platforms:
+    - name: AIX
 dependencies: []

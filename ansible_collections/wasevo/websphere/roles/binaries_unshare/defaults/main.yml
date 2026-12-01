@@ -1,6 +1,7 @@
 ---
-# Unmount the share that carries the IBM media - the exact inverse of
-# binaries_share, and nothing more.
+# Unmount the share that carries the IBM media from an AIX server - the exact
+# inverse of binaries_share, and nothing more. AIX only: umount, lsfs,
+# fuser -cu and /etc/filesystems; the role refuses any other system.
 #
 # When: the server is decommissioned, the share moves to another export
 # (unmount, change site_binaries_repository, mount again), or the media is no
@@ -28,15 +29,16 @@
 # A replay changes nothing: a share no longer mounted, and no stanza left,
 # is the state this role leaves.
 
-# Also forget the share across a reboot: on AIX remove the /etc/filesystems
-# stanza binaries_share wrote (its ANSIBLE MANAGED marker), on Linux the
-# /etc/fstab line. A stanza the system administrator wrote is never touched,
-# only reported - it would mount the share again at the next boot. False
-# unmounts for the running system only.
+# Also forget the share across a reboot: remove the /etc/filesystems stanza
+# binaries_share wrote (its ANSIBLE MANAGED marker). A stanza the system
+# administrator wrote (smitty mknfsmnt) is never touched, only reported - it
+# would mount the share again at the next boot. False unmounts for the running
+# system only.
 binaries_unshare_permanent: true
 
-# Unmount a busy share anyway: umount -f on AIX, the lazy umount -l on Linux.
-# The processes holding it keep running and get I/O errors on their next read.
+# Unmount a busy share anyway: umount -f, which AIX allows on a remote
+# filesystem. The processes holding it keep running and get I/O errors on
+# their next read.
 # Off by default: a refused job that names the processes is the better outcome.
 binaries_unshare_force: false
 
