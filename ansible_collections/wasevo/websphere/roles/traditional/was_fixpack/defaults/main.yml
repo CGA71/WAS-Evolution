@@ -9,6 +9,8 @@
 #   ihs       IBM HTTP Server         in the IHS home
 #   plg       the web server plugin   in the plugin home
 #   ihs-plg   IHS and the plugin      each in its home
+# One or several: the AWX survey question is a multiple select, sent as a
+# list; a string with commas works too (was,ihs-plg).
 fixpack_component: ""
 
 # The level to reach, per product: the four numbers of the fix pack, of the

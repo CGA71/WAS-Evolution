@@ -17,33 +17,19 @@
 # Nothing is stopped: the job refuses while a java or an httpd of a home to
 # update still runs. Job type Check: the plan and the response files, no imcl.
 
-# One component, one value. Written as a YAML list in the extra vars -
-# "fixpack_component: [was-sdk]" or "- was-sdk" on the line below - it reached
-# the role as a list: Ansible turns "['was-sdk']" back into one, and the
-# membership test below failed on "unhashable type: 'list'". A list of one is
-# taken as its value; a longer one is refused, since one run patches one
-# component.
-- name: The component must be one value, not a list of several
-  ansible.builtin.assert:
-    that:
-      - fixpack_component is string or fixpack_component is not iterable
-        or fixpack_component | length <= 1
-    fail_msg: >-
-      fixpack_component is a list ({{ fixpack_component | join(', ') }}): it
-      takes ONE value - was, sdk, was-sdk, ihs, plg or ihs-plg. was-sdk covers
-      WAS and its SDK, ihs-plg IHS and the plugin; for anything else, one run
-      per component. In the extra vars: fixpack_component: was-sdk
-    quiet: true
-  when: fixpack_component is defined
-
+# One component or several. The AWX survey question may be a single select
+# (a string: was-sdk) or a MULTIPLE select, which always sends a list, even
+# with one box ticked (['was-sdk']). Both are read here as a list; a string
+# may also carry several, comma-separated (was,ihs-plg). Before this, a list
+# failed the membership test on "unhashable type: 'list'".
 - name: The form's answers
   ansible.builtin.set_fact:
-    _fp_component: >-
-      {{ ((fixpack_component | first | default(''))
+    _fp_components: >-
+      {{ ((fixpack_component | list)
           if (fixpack_component is iterable and fixpack_component is not string
               and fixpack_component is not mapping)
-          else (fixpack_component | default('', true)))
-         | string | trim | lower }}
+          else (fixpack_component | default('', true) | string).split(','))
+         | map('string') | map('trim') | map('lower') | reject('equalto', '') | unique | list }}
     _fp_versions:
       was: "{{ fixpack_was_version | string | trim | regex_replace('^[Ff][Pp]', '') }}"
       ihs: "{{ fixpack_ihs_version | string | trim | regex_replace('^[Ff][Pp]', '') }}"
@@ -65,26 +51,34 @@
       - fixpack_components is not defined
     fail_msg: >-
       fixpack_components is set ({{ fixpack_components | default('') }}), but
-      this role reads fixpack_component, singular, one value among
+      this role reads fixpack_component, singular, one or several of
       {{ fixpack_component_catalog.keys() | join(', ') }} - was-sdk for WAS
       and its SDK, ihs-plg for IHS and the plugin. Rename it in the extra
       vars of the workflow or of the template.
     quiet: true
 
-- name: The component must be one the form offers
+- name: Every component must be one the form offers
   ansible.builtin.assert:
     that:
-      - _fp_component in fixpack_component_catalog
+      - _fp_components | length > 0
+      - _unknown | length == 0
     fail_msg: >-
-      Component "{{ _fp_component }}" - choose one of
-      {{ fixpack_component_catalog.keys() | join(', ') }}.
+      Component(s) {{ (_unknown or ['(none)']) | join(', ') }} - choose among
+      {{ fixpack_component_catalog.keys() | join(', ') }}, one or several.
+      Installation Manager (im) is not updated by this form.
     quiet: true
+  vars:
+    _unknown: "{{ _fp_components | reject('in', fixpack_component_catalog.keys() | list) | list }}"
 
 - name: What the component means on this server
   ansible.builtin.set_fact:
     _fp_items: >-
       {%- set out = [] -%}
-      {%- for p in fixpack_component_catalog[_fp_component] -%}
+      {#- The products of every component asked, each once, in the catalogue's
+          order: WAS before its SDK, IHS before the plugin. -#}
+      {%- set asked = [] -%}
+      {%- for c in _fp_components -%}{%- set _ = asked.extend(fixpack_component_catalog[c]) -%}{%- endfor -%}
+      {%- for p in ['was', 'sdk', 'ihs', 'plg'] if p in asked -%}
       {%-   for h in _fp_homes[p if p in ['ihs', 'plg'] else 'was'] -%}
       {%-     set _ = out.append({'product': p, 'home': h, 'version': _fp_versions[p]}) -%}
       {%-   endfor -%}
@@ -137,7 +131,7 @@
 - name: Report the plan
   ansible.builtin.debug:
     msg: >-
-      {%- set out = ['component : ' ~ _fp_component] -%}
+      {%- set out = ['component : ' ~ (_fp_components | join(', '))] -%}
       {%- for s in _fp_state -%}
       {%-   set what = 'not installed here, left alone' if s.installed == 'absent'
                        else ('already at the version' if s.installed == s.version

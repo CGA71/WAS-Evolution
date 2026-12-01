@@ -4,7 +4,7 @@
 # AWX "WAS AIX - 2. Fix packs: Installation Manager" and "WAS AIX - 4. Fix
 # packs: WAS", form ci/awx/surveys/fixpack.json:
 #
-#   Component      was | sdk | was-sdk | ihs | plg | ihs-plg
+#   Component      was | sdk | was-sdk | ihs | plg | ihs-plg  (one or several)
 #   WAS version    9.0.5.28        IHS version   9.0.5.28
 #   PLG version    9.0.5.28        SDK version   8.0.8.65
 #   WAS home       /usr/IBM/WebSphere9/AppServer  (several: comma-separated)
