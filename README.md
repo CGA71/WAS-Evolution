@@ -438,6 +438,8 @@ The same checks run inside `forge_preflight`. `forge_binaries_require_mount: fal
 
 All of it in **three tasks**, without fact gathering: one shell pass reads the path, `df -P`, the filesystem type and the read permission; one `find` looks for every medium at once; one verdict lists **every** problem found, not the first. The job used to take eighteen tasks for the same answer and stopped at the first failure, so an operator fixed one problem per run.
 
+**The mount job, `binaries_mount.yml`, connects like every other job.** SSH opens with the AWX Machine credential's account, never root; that account reads the server in one shell pass — the system (`uname`), whether the mount point **exists**, what is mounted on it — with `become: false`, and no fact gathering. Only what needs root goes through `sudo su -` (`wasevo_become_as: root`): **creating the mount point when it is missing**, the `/etc/filesystems` stanza, `mount`. A mount point that exists is used as it is; a path that exists but is not a directory, or a mount point carrying another filesystem, is refused, never removed nor unmounted. A job whose output shows `root@<host>: Permission denied` failed at the SSH login, before any task: its template is not connecting with the Machine credential (credential missing, or a variable `ansible_user: root` set on the template, the workflow node or the AWX inventory).
+
 ### Unmounting the share
 
 [`binaries_unmount.yml`](ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml) (role [`binaries_unshare`](ansible_collections/wasevo/websphere/roles/binaries_unshare/defaults/main.yml), as root through `sudo su -`) is the exact inverse of `binaries_mount.yml`, from the same declaration — `site_binaries_repository`, `site_binaries_repository_type`, `was_install_binaries_base_dir`:
@@ -2132,6 +2134,8 @@ ansible-playbook -i inventories/aix \
 Les mêmes contrôles tournent dans `forge_preflight`. `forge_binaries_require_mount: false` accepte un répertoire rempli à la main.
 
 Le tout en **trois tâches**, sans collecte de faits : un passage shell lit le chemin, `df -P`, le type de système de fichiers et le droit de lecture ; un seul `find` cherche tous les médias ; un verdict unique liste **tous** les problèmes trouvés, pas le premier. Le job prenait dix-huit tâches pour la même réponse et s'arrêtait au premier échec, si bien qu'un exploitant corrigeait un problème par lancement.
+
+**Le job de montage, `binaries_mount.yml`, se connecte comme tous les autres jobs.** La session SSH s'ouvre avec le compte de la credential Machine AWX, jamais en root ; ce compte lit le serveur en un seul passage shell — le système (`uname`), si le point de montage **existe**, ce qui est monté dessus — avec `become: false`, sans collecte de faits. Seul ce qui exige root passe par `sudo su -` (`wasevo_become_as: root`) : **créer le point de montage s'il manque**, la stanza `/etc/filesystems`, `mount`. Un point de montage existant est utilisé tel quel ; un chemin qui existe sans être un répertoire, ou un point de montage portant un autre système de fichiers, est refusé, jamais supprimé ni démonté. Un job dont la sortie montre `root@<hôte>: Permission denied` a échoué à l'ouverture SSH, avant toute tâche : son template ne se connecte pas avec la credential Machine (credential absente, ou variable `ansible_user: root` posée sur le template, le nœud du workflow ou l'inventaire AWX).
 
 ### Démonter le partage
 
