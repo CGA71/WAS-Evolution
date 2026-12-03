@@ -9,6 +9,8 @@
 #   3. stop them all at once - the stop command, then a kill for any JVM
 #      still alive after jvm_stop_timeout - or start them all at once;
 #   4. refuse to call it done while a JVM of the batch is in the wrong state;
+#   4b. before a start, when asked and nothing of WAS runs on the machine: the
+#      shared class cache purged (jvm_purge_class_cache);
 #   5. the node agent started and jvm_nodeagent_start_servers true: its node's
 #      application servers, batch by batch.
 #
@@ -76,6 +78,12 @@
                                 'xmx': f[4] | int, 'state': f[5], 'pid': f[6] | default(''),
                                 'type': type, 'batch': batch}) -%}
       {%- endfor -%}{{ out }}
+
+# What runs on the machine, every profile read - before any filter by node:
+# the shared class cache is the whole installation's.
+- name: JVM batch - the WAS processes running on this machine
+  ansible.builtin.set_fact:
+    _jvm_host_running: "{{ _jvm_all | selectattr('state', 'equalto', 'running') | map(attribute='server') | list }}"
 
 # The node agent asked for (jvm_node): only its node's processes are kept. A
 # name no host of the run carries is a typo, refused before anything is
@@ -209,6 +217,103 @@
   when:
     - (jvm_batch | string | upper) in jvm_special_batches
     - jvm_batch_action == 'start'
+
+# The shared class cache, purged before the start when asked: listed, each
+# cache of jvm_class_cache_names destroyed, listed again - and refused as done
+# while one is still there. Never while a WAS process runs on the machine: the
+# cache is in use, the purge is skipped and says by whom.
+# The Java utility options never start a VM: their return code says nothing,
+# the listing after the destroy is the proof.
+- name: JVM batch - shared class cache purge, the request
+  ansible.builtin.set_fact:
+    _jvm_purge: "{{ jvm_purge_class_cache | default(false) | bool and jvm_batch_action == 'start' }}"
+
+- name: JVM batch - shared class cache purge, what it needs
+  ansible.builtin.assert:
+    that:
+      - jvm_class_cache_names | length > 0
+      - jvm_class_cache_java is match('/')
+    fail_msg: >-
+      The purge of the shared class cache needs jvm_class_cache_names (the
+      caches, by name - group_vars/all/45_jvm_batches.yml) and
+      jvm_class_cache_java (from was_home): "{{ jvm_class_cache_names | join(', ') }}",
+      "{{ jvm_class_cache_java }}".
+    quiet: true
+  when: _jvm_purge | bool
+
+- name: JVM batch - shared class caches, before the purge
+  ansible.builtin.command:
+    argv: ["{{ jvm_class_cache_java }}", "-Xshareclasses:listAllCaches"]
+  register: _jvm_cache_before
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+  when: _jvm_purge | bool
+
+- name: JVM batch - shared class caches, before the purge, listed
+  ansible.builtin.debug:
+    msg: "{{ _jvm_cache_before.stdout_lines + _jvm_cache_before.stderr_lines }}"
+  when: _jvm_purge | bool
+
+- name: JVM batch - shared class cache in use, not purged
+  ansible.builtin.debug:
+    msg: >-
+      Purge skipped: {{ _jvm_host_running | join(', ') }} running on
+      {{ inventory_hostname }} - a cache in use is not destroyed. Stop every
+      WAS process of the machine, the node agent and the deployment manager
+      included, then start with the purge.
+  when:
+    - _jvm_purge | bool
+    - _jvm_host_running | length > 0
+
+- name: JVM batch - shared class cache destroyed
+  ansible.builtin.command:
+    argv: ["{{ jvm_class_cache_java }}", "-Xshareclasses:name={{ _cache }},destroy"]
+  register: _jvm_cache_destroy
+  changed_when: true
+  failed_when: false
+  become: true
+  loop: "{{ jvm_class_cache_names }}"
+  loop_control:
+    loop_var: _cache
+  when:
+    - _jvm_purge | bool
+    - _jvm_host_running | length == 0
+    - (_jvm_cache_before.stdout_lines + _jvm_cache_before.stderr_lines)
+      | select('search', '(^|\s)' ~ (_cache | regex_escape) ~ '(\s|$)') | list | length > 0
+
+- name: JVM batch - shared class caches, after the purge
+  ansible.builtin.command:
+    argv: ["{{ jvm_class_cache_java }}", "-Xshareclasses:listAllCaches"]
+  register: _jvm_cache_after
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+  when:
+    - _jvm_purge | bool
+    - _jvm_host_running | length == 0
+
+- name: JVM batch - the shared class cache must be gone
+  ansible.builtin.assert:
+    that:
+      - _left | length == 0
+    fail_msg: >-
+      Still listed after the destroy: {{ _left | join(', ') }}.
+      {{ _jvm_cache_destroy.results | default([]) | map(attribute='stdout_lines', default=[]) | flatten | join(' ') }}
+      {{ _jvm_cache_destroy.results | default([]) | map(attribute='stderr_lines', default=[]) | flatten | join(' ') }}
+    success_msg: >-
+      {{ 'would purge' if ansible_check_mode else 'purged' }}:
+      {{ jvm_class_cache_names | join(', ') }}
+  vars:
+    _lines: "{{ _jvm_cache_after.stdout_lines + _jvm_cache_after.stderr_lines }}"
+    _left: >-
+      {{ [] if ansible_check_mode else
+         jvm_class_cache_names | select('in', _lines | map('regex_findall', '\S+') | flatten) | list }}
+  when:
+    - _jvm_purge | bool
+    - _jvm_host_running | length == 0
 
 - name: JVM batch - {{ jvm_batch_action }}
   ansible.builtin.command:
