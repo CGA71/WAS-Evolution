@@ -30,6 +30,15 @@ jvm_special_batches:
 # DMGR. Asked by the form.
 jvm_batch: ""
 
+# The node agent whose JVMs this run acts on: the WAS node name, as its
+# profile gives it (WAS_NODE in bin/setupCmdLine.sh) - read on the server, never
+# composed. ALL: every node the play reaches. Asked by the form ("Node agent",
+# ci/awx/surveys/jvm-batch.json), and meant to be asked the same way by any
+# workflow that stops or starts JVMs: a workflow survey question on jvm_node
+# reaches every stop and start node. A name no host of the run carries is
+# refused, with the nodes found. Not used for DMGR - the cell has one.
+jvm_node: ALL
+
 # stop or start - set by the playbook (traditional_jvm_stop.yml,
 # traditional_jvm_start.yml), not by the form.
 jvm_batch_action: ""
