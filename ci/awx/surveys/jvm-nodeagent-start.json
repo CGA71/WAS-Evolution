@@ -1,0 +1,17 @@
+{
+  "name": "WAS AIX JVM start with the node agent",
+  "description": "Asked by the start template only, after the JVM batch form: whether starting the node agent also starts its node's JVMs. Merged into the start form by ci/awx/apply-fixpack.sh; a workflow can ask it the same way.",
+  "spec": [
+    {
+      "question_name": "Start the node's JVMs with the node agent",
+      "question_description": "Used only with JVM batch NODEAGENT. true: once the node agent is up, every application server of its node (the Node agent answer, or every node) is started too, batch by batch in increasing size, the JVMs of a batch all at once. false: the node agent alone.",
+      "variable": "jvm_nodeagent_start_servers",
+      "type": "multiplechoice",
+      "required": true,
+      "min": 0,
+      "max": 1024,
+      "default": "false",
+      "choices": "false\ntrue"
+    }
+  ]
+}

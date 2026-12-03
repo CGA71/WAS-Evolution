@@ -14,7 +14,8 @@
 #      its stop and start nodes being two job templates, launchable alone to
 #      relaunch or restart one batch:
 #        WAS AIX - JVM stop by batch     traditional_jvm_stop.yml   form: JVM batch
-#        WAS AIX - JVM start by batch    traditional_jvm_start.yml  form: JVM batch
+#        WAS AIX - JVM start by batch    traditional_jvm_start.yml  form: JVM batch,
+#                                        + start the node's JVMs with the node agent
 #
 #   3. IBM HTTP Server and its plugin, a job:
 #        WAS AIX - Fix pack: IHS and plugin        traditional_fixpack_ihs.yml
@@ -175,11 +176,23 @@ attach_cred() {
         api POST "/job_templates/$jt/credentials/" -d "{\"id\": $cred}" >/dev/null || true
     fi
 }
+# spec: a form file, or several joined by "+" - their questions merged, in
+# that order, under the first one's name. A name without a directory is one of
+# surveys/.
 form() {
-    local path="$1" spec="$2" label="$3"
-    api POST "/$path/survey_spec/" --data-binary "@$spec" >/dev/null || die "could not post the form to $label"
+    local path="$1" spec="$2" label="$3" merged="$WORKDIR/form.json" names
+    names="$(py 'import json,os,sys
+merged, spec, here = sys.argv[1:4]
+files = [f if os.path.dirname(f) else os.path.join(here, "surveys", f) for f in spec.split("+")]
+out = json.load(open(files[0], encoding="utf-8"))
+for f in files[1:]:
+    out["spec"] += json.load(open(f, encoding="utf-8"))["spec"]
+json.dump(out, open(merged, "w", encoding="utf-8"))
+print("+".join(os.path.basename(f) for f in files))' "$merged" "$spec" "$HERE")" \
+        || die "could not read the form $spec"
+    api POST "/$path/survey_spec/" --data-binary "@$merged" >/dev/null || die "could not post the form to $label"
     api PATCH "/$path/" -d '{"survey_enabled": true}' >/dev/null || die "could not enable the form on $label"
-    ok "$label: form $(basename "$spec")"
+    ok "$label: form $names"
 }
 
 # name, playbook, form, extra vars
@@ -198,11 +211,11 @@ print(json.dumps(b))' "$name" "$COL/$playbook" "$INV_ID" "$PROJECT_ID" "$EE_ID" 
     attach_cred "$id" "$MACHINE_CRED_ID"
     attach_cred "$id" "$VAULT_CRED_ID"
     attach_cred "$id" "$WAS_CRED_ID"
-    form "job_templates/$id" "$HERE/surveys/$spec" "$name" >&2
+    form "job_templates/$id" "$spec" "$name" >&2
     printf '%s' "$id"
 }
 STOP_ID="$(make_jt "$STOP_JT" traditional_jvm_stop.yml jvm-batch.json "")"
-START_ID="$(make_jt "$START_JT" traditional_jvm_start.yml jvm-batch.json "")"
+START_ID="$(make_jt "$START_JT" traditional_jvm_start.yml jvm-batch.json+jvm-nodeagent-start.json "")"
 make_jt "$DMGR_JT" traditional_fixpack_dmgr.yml fixpack-target.json "fixpack_dmgr_hosts: dmgr" >/dev/null
 make_jt "$IHS_JT" traditional_fixpack_ihs.yml fixpack-target.json "fixpack_ihs_hosts: was_install" >/dev/null
 attach_cred "$FIXPACK_ID" "$VAULT_CRED_ID"

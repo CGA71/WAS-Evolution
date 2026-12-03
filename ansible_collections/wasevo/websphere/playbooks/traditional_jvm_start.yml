@@ -10,6 +10,12 @@
 # jvm_node - the form's "Node agent" - keeps the JVMs of one node agent: the
 # WAS node name its profile gives (WAS_NODE). ALL, the default: every node.
 #
+#   ansible-playbook -i inventories/aix <this> -e jvm_batch=NODEAGENT -e jvm_nodeagent_start_servers=true
+#
+# jvm_nodeagent_start_servers - the start form's "Start the node's JVMs with
+# the node agent", false by default - starts, once the node agent is up, every
+# application server of its node, batch by batch in increasing size.
+#
 # startServer.sh for each JVM of the batch, all at once, waiting for each to
 # be open for e-business (jvm_start_timeout).
 # Everything as the WAS account, through "sudo su - was", the module files in
