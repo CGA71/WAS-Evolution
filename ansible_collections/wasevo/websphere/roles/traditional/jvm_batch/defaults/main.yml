@@ -65,8 +65,11 @@ jvm_purge_class_cache: false
 # name depends on how the JVMs' -Xshareclasses was configured.
 jvm_class_cache_names: []
 
-# The Java that destroys them: the installation's own, the one the JVMs run.
-jvm_class_cache_java: "{{ was_home | default('', true) }}/java/8.0/bin/java"
+# The Java that destroys them: the installation's own, the one the JVMs run -
+# java in was_java_bin_dir, the inventory's (group_vars/all/25_install_dirs.yml,
+# <was_home>/java/8.0/bin). An inventory without it falls back to that path.
+jvm_class_cache_java: >-
+  {{ was_java_bin_dir | default((was_home | default('', true)) ~ '/java/8.0/bin', true) }}/java
 
 # stop or start - set by the playbook (traditional_jvm_stop.yml,
 # traditional_jvm_start.yml), not by the form.
