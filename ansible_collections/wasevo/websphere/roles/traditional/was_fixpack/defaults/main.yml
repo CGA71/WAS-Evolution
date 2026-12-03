@@ -13,6 +13,12 @@
 # list; a string with commas works too (was,ihs-plg).
 fixpack_component: ""
 
+# apply     the fix pack: the version asked must be newer than the one installed
+# rollback  the come back: Installation Manager rolls the product back to the
+#           version asked, which must be older than the one installed - the
+#           level it was at before (playbooks/traditional_fixpack_rollback.yml)
+fixpack_action: apply
+
 # The level to reach, per product: the four numbers of the fix pack, of the
 # SDK for the SDK. The repository is found from it on the binaries share:
 #   <fixpack_repository_base>/FP<version>/WAS      WAS ND
