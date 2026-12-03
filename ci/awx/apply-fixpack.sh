@@ -149,8 +149,7 @@ except ValueError:
     raise SystemExit("   FAIL  AWX did not answer /me/ in JSON")
 if not d.get("results"):
     raise SystemExit("   FAIL  AWX refused the login: %s" % (d.get("detail") or json.dumps(d)[:300]))
-print("   ok    logged in as %s" % d["results"][0].get("username"))' \
-    || die "check AWX_USER (${AWX_USER}) and its password, or AWX_TOKEN_FILE / AWX_NETRC_FILE"
+print("   ok    logged in as %s" % d["results"][0].get("username"))' \n    || die "check AWX_USER (${AWX_USER}) and its password, or AWX_TOKEN_FILE / AWX_NETRC_FILE"
 ORG_ID="$(api GET "/organizations/" | py 'import json,sys
 r = json.load(sys.stdin).get("results") or []
 print(r[0]["id"] if r else "")')"
