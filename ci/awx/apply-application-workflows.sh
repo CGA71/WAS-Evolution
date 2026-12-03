@@ -81,7 +81,8 @@ else
     printf '\n' >&2
     [ -n "$_awx_pw" ] || die "empty AWX password"
     # The host part of AWX_API, by parameter expansion: AIX sed has no -E.
-    _host="${API#*://}"; _host="${_host%%/*}"
+    # curl matches a netrc entry on the host name alone: no user, no port.
+    _host="${API#*://}"; _host="${_host%%/*}"; _host="${_host##*@}"; _host="${_host%%:*}"
     ( umask 077
       printf 'machine %s login %s password %s\n' \
           "$_host" "$AWX_USER" "$_awx_pw" > "$NETRC" )
@@ -162,7 +163,7 @@ except ValueError:
 if not d.get("results"):
     raise SystemExit("   FAIL  AWX refused the login: %s" % (d.get("detail") or json.dumps(d)[:300]))
 print("   ok    logged in as %s" % d["results"][0].get("username"))' \
-    || die "check AWX_USER (${AWX_USER}) and its password, or AWX_TOKEN_FILE / AWX_NETRC_FILE"
+    || die "check AWX_USER (${AWX_USER}) and its password, or AWX_TOKEN_FILE / AWX_NETRC_FILE - API: ${API}"
 ORG_ID="$(api GET "/organizations/" | py 'import json,sys
 r = json.load(sys.stdin).get("results") or []
 print(r[0]["id"] if r else "")')"
