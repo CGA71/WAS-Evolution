@@ -235,9 +235,9 @@
       - jvm_class_cache_java is match('/')
     fail_msg: >-
       The purge of the shared class cache needs jvm_class_cache_names (the
-      caches, by name - group_vars/all/45_jvm_batches.yml) and
-      jvm_class_cache_java (from was_home): "{{ jvm_class_cache_names | join(', ') }}",
-      "{{ jvm_class_cache_java }}".
+      caches, by name - group_vars/all/45_jvm_batches.yml) and the Java to
+      run, java in was_java_bin_dir (group_vars/all/25_install_dirs.yml):
+      "{{ jvm_class_cache_names | join(', ') }}", "{{ jvm_class_cache_java }}".
     quiet: true
   when: _jvm_purge | bool
 
