@@ -8,7 +8,9 @@
 #      on the node agent asked for (jvm_node, ALL for every node);
 #   3. stop them all at once - the stop command, then a kill for any JVM
 #      still alive after jvm_stop_timeout - or start them all at once;
-#   4. refuse to call it done while a JVM of the batch is in the wrong state.
+#   4. refuse to call it done while a JVM of the batch is in the wrong state;
+#   5. the node agent started and jvm_nodeagent_start_servers true: its node's
+#      application servers, batch by batch.
 #
 # Everything as was: the JVMs are its processes, and a kill reaches nothing
 # else. was is reached through "sudo su - was", its module files in /tmp
@@ -152,6 +154,18 @@
     _above: "{{ _jvm_all | selectattr('batch', 'equalto', 'ABOVE') | list }}"
   when: _above | length > 0
 
+# The node agent's JVMs, started after it when asked: every application
+# server of the node(s) kept above (jvm_node), the excluded ones left alone.
+- name: JVM batch - the JVMs started with the node agent
+  ansible.builtin.set_fact:
+    _jvm_with_servers: >-
+      {{ jvm_nodeagent_start_servers | default(false) | bool
+         and jvm_batch_action == 'start'
+         and (jvm_batch | string | upper) == 'NODEAGENT' }}
+    _jvm_followers: >-
+      {{ _jvm_all | selectattr('type', 'equalto', 'APPLICATION_SERVER')
+         | rejectattr('server', 'in', jvm_batch_exclude) | list }}
+
 - name: JVM batch - plan
   ansible.builtin.debug:
     msg:
@@ -159,6 +173,8 @@
       - "node    : {{ _jvm_node if _jvm_node_filter | bool else 'every node of this host' }}"
       - "JVMs    : {{ _jvm_selected | map(attribute='server') | join(', ') or 'none on this node' }}"
       - "already : {{ _jvm_selected | selectattr('state', 'equalto', _done_state) | map(attribute='server') | join(', ') or '-' }}"
+      - "then    : {{ ('JVMs of the node, batch by batch: ' ~ (_jvm_followers | map(attribute='server') | join(', ') or 'none'))
+                      if _jvm_with_servers | bool else '-' }}"
   vars:
     _done_state: "{{ 'stopped' if jvm_batch_action == 'stop' else 'running' }}"
 
@@ -237,3 +253,55 @@
   vars:
     _bad: "{{ _jvm_run.stdout_lines | default([]) | select('search', '[|](STILL-RUNNING|FAILED)[|]') | list }}"
   when: _jvm_run.stdout_lines is defined
+
+# The node agent is up: its JVMs, batch by batch in increasing size - the
+# JVMs of a batch all at once, as the batch jobs do - the ones above the last
+# bound last. A batch with no JVM on this host is skipped.
+- name: JVM batch - the node agent's JVMs, batch by batch
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', jvm_batch_script, 'start']
+              + (_members | map(attribute='profile') | zip(_members | map(attribute='server'))
+                 | map('join', ':') | list) }}"
+  environment: "{{ _jvm_env }}"
+  register: _jvm_follow_run
+  become: true
+  async: "{{ jvm_start_timeout | int + 300 }}"
+  poll: 15
+  changed_when: >-
+    _jvm_follow_run.stdout_lines | default([])
+    | select('search', '[|]started([|]|$)') | list | length > 0
+  loop: >-
+    {{ (jvm_batches | sort(attribute='max_xmx_mb') | map(attribute='name') | map('string') | list)
+       + ['ABOVE'] }}
+  loop_control:
+    loop_var: _b
+    label: "{{ _b }}"
+  vars:
+    _members: "{{ _jvm_followers | selectattr('batch', 'equalto', _b) | list }}"
+  when:
+    - _jvm_with_servers | bool
+    - _members | length > 0
+    - not ansible_check_mode
+
+- name: JVM batch - the node agent's JVMs, result
+  ansible.builtin.debug:
+    msg: "{{ _jvm_follow_run.results | default([]) | map(attribute='stdout_lines', default=[]) | flatten }}"
+  when:
+    - _jvm_with_servers | bool
+    - not ansible_check_mode
+
+- name: JVM batch - every JVM of the node agent must be running
+  ansible.builtin.assert:
+    that:
+      - _bad | length == 0
+    fail_msg: >-
+      {{ _bad | join('; ') }}. Each server's log is in its LOG_ROOT
+      directory ({{ was_log_root | default('<profile>/logs', true) }}/<server>/).
+    success_msg: >-
+      node agent started with {{ _lines | length }} JVM(s) running
+  vars:
+    _lines: "{{ _jvm_follow_run.results | default([]) | map(attribute='stdout_lines', default=[]) | flatten }}"
+    _bad: "{{ _lines | select('search', '[|](STILL-RUNNING|FAILED)[|]') | list }}"
+  when:
+    - _jvm_with_servers | bool
+    - not ansible_check_mode
