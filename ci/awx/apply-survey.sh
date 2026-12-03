@@ -85,8 +85,7 @@ else
     printf '\n' >&2
     [ -n "$_awx_pw" ] || die "empty AWX password"
     # The host part of AWX_API, by parameter expansion: AIX sed has no -E.
-    # curl matches a netrc entry on the host name alone: no user, no port.
-    _host="${API#*://}"; _host="${_host%%/*}"; _host="${_host##*@}"; _host="${_host%%:*}"
+    _host="${API#*://}"; _host="${_host%%/*}"
     ( umask 077
       printf 'machine %s login %s password %s\n' \
           "$_host" "$AWX_USER" "$_awx_pw" > "$NETRC" )
