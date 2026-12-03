@@ -57,6 +57,19 @@
       vars of the workflow or of the template.
     quiet: true
 
+- name: The action must be apply or rollback
+  ansible.builtin.assert:
+    that:
+      - fixpack_action | default('apply') | string | lower in ['apply', 'rollback']
+    fail_msg: >-
+      fixpack_action is "{{ fixpack_action }}" - apply (the fix pack) or
+      rollback (the come back to an older level).
+    quiet: true
+
+- name: Remember the action
+  ansible.builtin.set_fact:
+    _fp_rollback: "{{ (fixpack_action | default('apply') | string | lower) == 'rollback' }}"
+
 - name: Every component must be one the form offers
   ansible.builtin.assert:
     that:
@@ -132,14 +145,39 @@
       {%-   set _ = out.append(s) -%}
       {%- endfor -%}{{ out }}
 
+# A fix pack goes up, a come back goes down: a version on the wrong side of
+# the one installed is refused before anything is read on the share - imcl
+# would refuse an older package as an install, and a rollback to a newer one
+# means nothing.
+- name: Refuse a version on the wrong side of the one installed
+  ansible.builtin.assert:
+    that:
+      - _wrong | length == 0
+    fail_msg: >-
+      {% for s in _wrong %}{{ fixpack_products[s.product].label }} {{ s.home }} is at
+      {{ s.installed }}, {{ s.version }} is {{ 'newer' if _fp_rollback else 'older' }}. {% endfor %}
+      {{ 'A come back goes to an older level: use the fix pack job to go up.' if _fp_rollback
+         else 'To go back to an older level, use the come back job (traditional_fixpack_rollback.yml).' }}
+    quiet: true
+  vars:
+    _wrong: >-
+      {%- set out = [] -%}
+      {%- for s in _fp_todo -%}
+      {%-   if (_fp_rollback and s.version is version(s.installed, '>'))
+             or (not _fp_rollback and s.version is version(s.installed, '<')) -%}
+      {%-     set _ = out.append(s) -%}
+      {%-   endif -%}
+      {%- endfor -%}{{ out }}
+
 - name: Report the plan
   ansible.builtin.debug:
     msg: >-
-      {%- set out = ['component : ' ~ (_fp_components | join(', '))] -%}
+      {%- set out = ['action    : ' ~ ('rollback (come back)' if _fp_rollback else 'apply'),
+                     'component : ' ~ (_fp_components | join(', '))] -%}
       {%- for s in _fp_state -%}
       {%-   set what = 'not installed here, left alone' if s.installed == 'absent'
                        else ('already at the version' if s.installed == s.version
-                       else 'to update') -%}
+                       else ('to roll back' if _fp_rollback else 'to update')) -%}
       {%-   set _ = out.append(fixpack_products[s.product].label ~ ' ' ~ s.home ~ ' : '
                                ~ s.installed ~ ' -> ' ~ s.version ~ ' (' ~ what ~ ')') -%}
       {%- endfor -%}{{ out }}

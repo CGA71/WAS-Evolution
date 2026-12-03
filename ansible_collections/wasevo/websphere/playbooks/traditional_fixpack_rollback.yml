@@ -1,0 +1,39 @@
+---
+# The come back: a fix pack undone - WAS, the SDK, IHS, the plugin back to the
+# level they were at before (the role was_fixpack, fixpack_action: rollback).
+#
+# AWX "WAS AIX - Fix pack: come back", form ci/awx/surveys/fixpack-rollback.json:
+#
+#   Component      was | sdk | was-sdk | ihs | plg | ihs-plg  (one or several)
+#   WAS / IHS / PLG / SDK version   the level to come back to - older than
+#                                   the one installed, only those of the
+#                                   components chosen
+#   homes          the inventory's was_home, ihs_home, plugin_home
+#
+# For each product: the version installed is read; when the version asked is
+# older, its full package name is read from its repository on the share
+# (Fixes/FP<version>/...), a response file with a <rollback> is rendered and
+# imcl applies it - Installation Manager restores the files it kept at the
+# update. A version newer than the one installed is refused: that is the fix
+# pack job. The versions are read again and must be the ones asked.
+#
+# Like the fix pack, it stops nothing: the job refuses while a java or an
+# httpd of a home to roll back runs. Stop them first (JVM stop by batch, the
+# deployment manager, IHS), start them after. Job type Check: the plan and
+# the response files, no imcl.
+#
+#   ansible-playbook -i inventories/aix <this> \
+#       -e fixpack_component=was-sdk -e fixpack_was_version=9.0.5.27 -e fixpack_sdk_version=8.0.8.60
+#
+# Installation Manager itself is never rolled back: a newer Installation
+# Manager runs the older packages.
+
+- name: Fix pack come back - WAS, IHS, plugin, SDK
+  hosts: "{{ fixpack_hosts | default('was_install') }}"
+  gather_facts: false
+  become: true
+
+  roles:
+    - role: wasevo.websphere.traditional.was_fixpack
+      vars:
+        fixpack_action: rollback
