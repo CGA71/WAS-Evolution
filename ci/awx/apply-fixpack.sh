@@ -16,14 +16,17 @@
 #        WAS AIX - JVM stop by batch     traditional_jvm_stop.yml   form: JVM batch
 #        WAS AIX - JVM start by batch    traditional_jvm_start.yml  form: JVM batch,
 #                                        + start the node's JVMs with the node agent
+#                                        + purge the shared class cache before the start
 #
 #   3. IBM HTTP Server and its plugin, a job:
 #        WAS AIX - Fix pack: IHS and plugin        traditional_fixpack_ihs.yml
 #        stop the Apache instances -> IHSPLG (IHS + plugin + Java SDK) -> start them
 #
 # The fix pack jobs and the workflow ask Environment and Server
-# (surveys/fixpack-target.json); each stop and start node of the workflow
-# carries its own batch.
+# (surveys/fixpack-target.json); the workflow also asks whether the shared
+# class cache is purged before the start (surveys/jvm-class-cache.json) -
+# done at the node agent start, everything being stopped then. Each stop and
+# start node of the workflow carries its own batch.
 #
 #   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-fixpack.sh          apply
 #   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-fixpack.sh --show   the workflow
@@ -215,7 +218,7 @@ print(json.dumps(b))' "$name" "$COL/$playbook" "$INV_ID" "$PROJECT_ID" "$EE_ID" 
     printf '%s' "$id"
 }
 STOP_ID="$(make_jt "$STOP_JT" traditional_jvm_stop.yml jvm-batch.json "")"
-START_ID="$(make_jt "$START_JT" traditional_jvm_start.yml jvm-batch.json+jvm-nodeagent-start.json "")"
+START_ID="$(make_jt "$START_JT" traditional_jvm_start.yml jvm-batch.json+jvm-nodeagent-start.json+jvm-class-cache.json "")"
 make_jt "$DMGR_JT" traditional_fixpack_dmgr.yml fixpack-target.json "fixpack_dmgr_hosts: dmgr" >/dev/null
 make_jt "$IHS_JT" traditional_fixpack_ihs.yml fixpack-target.json "fixpack_ihs_hosts: was_install" >/dev/null
 attach_cred "$FIXPACK_ID" "$VAULT_CRED_ID"
@@ -230,7 +233,7 @@ print(json.dumps({"name": sys.argv[1], "organization": int(sys.argv[2]), "invent
                  "agent and the JVMs batch by batch.",
   "ask_variables_on_launch": True}))' "$WORKFLOW" "$ORG_ID" "$INV_ID" > "$BODY"
 WF_ID="$(upsert workflow_job_templates "$WORKFLOW")"
-form "workflow_job_templates/$WF_ID" "$HERE/surveys/fixpack-target.json" "workflow \"$WORKFLOW\""
+form "workflow_job_templates/$WF_ID" "fixpack-target.json+jvm-class-cache.json" "workflow \"$WORKFLOW\""
 
 # The nodes are rebuilt from the list below every time: the same template
 # appears once per batch, so a node cannot be found by its template alone, and

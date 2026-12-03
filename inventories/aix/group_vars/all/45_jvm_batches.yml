@@ -33,3 +33,10 @@ jvm_start_timeout: 600
 
 # JVMs never stopped or started by batch, by server name.
 jvm_batch_exclude: []
+
+# The shared class caches purged before a start, when the form asks it
+# ("Purge the shared class cache before the start", jvm_purge_class_cache):
+# their names as "java -Xshareclasses:listAllCaches" shows them, with the
+# installation's Java (<was_home>/java/8.0/bin/java).
+jvm_class_cache_names:
+  - webspherev9_8.0_64_was

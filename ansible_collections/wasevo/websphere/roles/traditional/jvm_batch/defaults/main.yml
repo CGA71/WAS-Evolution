@@ -51,6 +51,23 @@ jvm_node: ALL
 # (nodeRestartState) is not touched: it would start every JVM at once.
 jvm_nodeagent_start_servers: false
 
+# Purge the shared class cache before the start - asked by the start form and
+# by the fix pack workflow ("Purge the shared class cache before the start",
+# ci/awx/surveys/jvm-class-cache.json). Each cache of jvm_class_cache_names is
+# destroyed with the Java of the installation, the caches listed before and
+# after. Only when NO WAS process of the machine runs - a cache in use is never
+# destroyed: the purge is then skipped, the processes named, and the start
+# goes on. Ignored by the stop.
+jvm_purge_class_cache: false
+
+# The caches purged, by name, as "java -Xshareclasses:listAllCaches" shows
+# them. The site's, in the inventory (group_vars/all/45_jvm_batches.yml): the
+# name depends on how the JVMs' -Xshareclasses was configured.
+jvm_class_cache_names: []
+
+# The Java that destroys them: the installation's own, the one the JVMs run.
+jvm_class_cache_java: "{{ was_home | default('', true) }}/java/8.0/bin/java"
+
 # stop or start - set by the playbook (traditional_jvm_stop.yml,
 # traditional_jvm_start.yml), not by the form.
 jvm_batch_action: ""
