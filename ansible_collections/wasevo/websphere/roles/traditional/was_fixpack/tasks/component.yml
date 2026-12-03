@@ -102,6 +102,10 @@
       {%-     set _ = out.append(fixpack_products[i.product].label ~ ': home "' ~ i.home
                                  ~ '" is not an absolute path.') -%}
       {%-   endif -%}
+      {%-   if i.product == 'sdk' and fixpack_sdk_bin_subdir | default('', true) | trim | length == 0 -%}
+      {%-     set _ = out.append(fixpack_products[i.product].label ~ ': no was_java_bin_subdir in the'
+                                 ~ ' inventory (java/8.0/bin, group_vars/all/25_install_dirs.yml).') -%}
+      {%-   endif -%}
       {%- endfor -%}{{ out | unique }}
 
 - name: Read the versions installed

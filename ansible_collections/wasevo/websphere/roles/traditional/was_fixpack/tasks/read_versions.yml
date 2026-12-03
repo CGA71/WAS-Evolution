@@ -2,7 +2,7 @@
 # The version installed of each product of _fp_items, read from its home:
 #
 #   WAS, IHS, plugin   <home>/bin/versionInfo.sh          Version   9.0.5.23
-#   SDK                <home>/java/8.0/bin/java -version  (build 8.0.8.45 - ...)
+#   SDK                <home>/<fixpack_sdk_bin_subdir>/java -version  (build 8.0.8.45 - ...)
 #
 # versionInfo.sh lists EVERY product of the home, one "Installed Product" block
 # each - Name, Version, ID - and in a WAS home the SDK comes first:
@@ -27,7 +27,7 @@
 - name: Read the installed versions
   ansible.builtin.shell: |
     {% if item.product == 'sdk' %}
-    p="{{ item.home }}/java/8.0/bin/java"
+    p="{{ item.home }}/{{ fixpack_sdk_bin_subdir | regex_replace('^/+|/+$', '') }}/java"
     [ -x "$p" ] || { echo NOT_INSTALLED; exit 0; }
     "$p" -version 2>&1
     {% else %}

@@ -26,9 +26,15 @@ fixpack_sdk_version: "8.0.8.65"
 # Where each product is installed. The WAS home takes several, separated by
 # commas: on a server carrying a deployment manager and nodes, each is its
 # own installation (AppServerDmgr, AppServerNode1...).
-fixpack_was_home: "{{ was_home | default('/usr/IBM/WebSphere9/AppServer') }}"
-fixpack_ihs_home: "{{ ihs_home | default('/usr/IBM/IHS9') }}"
-fixpack_plg_home: "{{ plugin_home | default('/usr/IBM/Plugins9') }}"
+# The inventory's homes - no path here: a home not declared is refused.
+fixpack_was_home: "{{ was_home | default('') }}"
+fixpack_ihs_home: "{{ ihs_home | default('') }}"
+fixpack_plg_home: "{{ plugin_home | default('') }}"
+
+# Where the Java SDK is under a home, the inventory's was_java_bin_subdir
+# (group_vars/all/25_install_dirs.yml): its version is read from
+# <home>/<this>/java -version. Not declared: an SDK fix pack is refused.
+fixpack_sdk_bin_subdir: "{{ was_java_bin_subdir | default('') }}"
 
 fixpack_repository_base: >-
   {{ imcl_repository_base if imcl_repository_base is defined

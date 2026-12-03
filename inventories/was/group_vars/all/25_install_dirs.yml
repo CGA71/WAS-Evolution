@@ -57,6 +57,14 @@ im_preferences_dir: ""
 was_home: "{{ was_binaries_base_dir }}/was{{ was_version_short }}"
 was_manageprofiles_cmd: "{{ was_home }}/bin/manageprofiles.sh"
 was_managesdk_cmd: "{{ was_home }}/bin/managesdk.sh"
+
+# The Java SDK of an installation, relative to its home - WAS, IHS or the
+# plugin all carry it there. was_java_bin_dir is the WAS installation's: the
+# Java the JVMs run, which purges the shared class cache before a JVM start
+# (jvm_purge_class_cache, roles/traditional/jvm_batch). The fix pack job reads
+# the SDK version in <home>/<was_java_bin_subdir>/java (roles/traditional/was_fixpack).
+was_java_bin_subdir: java/8.0/bin
+was_java_bin_dir: "{{ was_home }}/{{ was_java_bin_subdir }}"
 was_jdbc_provider_dir: "{{ was_home }}/jdbcprovider"
 
 was_profiles_base_dir: "{{ was_app_base_dir }}/profiles"
