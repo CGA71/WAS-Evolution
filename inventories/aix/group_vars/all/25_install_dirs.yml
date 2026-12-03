@@ -1,6 +1,17 @@
 ---
 # Installation directories. Every one of them, in one place, as they ARE on
-# ServeurAIX.
+# ServeurAIX - and on every server of the site, where they are always the same:
+#
+#   /usr/IBM/WebSphere9/Imcl         Installation Manager      was:was
+#   /usr/IBM/WebSphere9/AppServer    WAS ND, profiles below    was:was
+#   /usr/IBM/WebSphere9/certificats  the site's certificates   was:was
+#   /usr/IBM/IHS9                    IBM HTTP Server           root:system
+#   /usr/IBM/Plugins9                the plugin, where installed
+#   /usr/IBM/WebSphere               the home directory of was - not a product
+#
+# The shared resources of Installation Manager are
+# /usr/IBM/WebSphere9/Imcl/IMShared: the sharedLocation of every response file
+# (36_imcl.yml).
 #
 # Each entry names the Installation Manager or WAS flag it feeds, so the
 # mapping between an inventory variable and what IBM actually does with it is
@@ -37,6 +48,12 @@ im_installer_cmd: "{{ im_installer_dir }}/eclipse/tools/imcl"
 # Where it recorded them, on the server:
 #   grep cic.appDataLocation /usr/IBM/WebSphere9/Imcl/eclipse/configuration/config.ini
 #   imcl listInstalledPackages -long     (and the preferences for the shared dir)
+#
+# On this site the registry is was's (checked 21 November 2026): Installation
+# Manager is installed in user mode for was, which owns WAS, IHS and the
+# plugin. Every imcl call therefore runs as was - the become of the WAS
+# servers (group_vars/was_servers.yml) - and never as root, whose registry
+# would be another, empty one.
 im_agent_data_dir: ""
 im_shared_resources_dir: ""
 
@@ -59,6 +76,14 @@ was_home: "{{ was_binaries_base_dir }}/AppServer"
 was_manageprofiles_cmd: "{{ was_home }}/bin/manageprofiles.sh"
 was_managesdk_cmd: "{{ was_home }}/bin/managesdk.sh"
 
+# The Java SDK of an installation, relative to its home - WAS, IHS or the
+# plugin all carry it there. was_java_bin_dir is the WAS installation's: the
+# Java the JVMs run, which purges the shared class cache before a JVM start
+# (jvm_purge_class_cache, roles/traditional/jvm_batch). The fix pack job reads
+# the SDK version in <home>/<was_java_bin_subdir>/java (roles/traditional/was_fixpack).
+was_java_bin_subdir: java/8.0/bin
+was_java_bin_dir: "{{ was_home }}/{{ was_java_bin_subdir }}"
+
 # Each profile below it is its own filesystem on this server
 # (.../profiles/<profile name>), created by the system administrator before
 # manageprofiles runs.
@@ -75,13 +100,22 @@ plugin_home: /usr/IBM/Plugins9
 # --- Where the IBM media is staged ----------------------------------------
 # On the binaries share (20_paths.yml). Read only for a new installation.
 
-im_media_dir: "{{ was_install_binaries_base_dir }}/IBM/install_im"
-was_media_dir: "{{ was_install_binaries_base_dir }}/IBM/install_was90"
+# The site's layout of the share - see 20_paths.yml.
+im_media_dir: "{{ was_install_binaries_base_dir }}/Imcl"
+was_media_dir: "{{ was_install_binaries_base_dir }}/WasND"
 # The "WAS 9.0 Supplements" repository: IHS, the plugin and the WebSphere
 # Customization Tools - one repository for both roles. The Java SDK they need
-# is read from was_media_dir.
-ihs_media_dir: "{{ was_install_binaries_base_dir }}/IBM/install_ihs90"
+# is its own repository here, SdkJava8.
+ihs_media_dir: "{{ was_install_binaries_base_dir }}/Supplement"
 plugin_media_dir: "{{ ihs_media_dir }}"
+ihs_sdk_media_dir: "{{ was_install_binaries_base_dir }}/SdkJava8"
+plugin_sdk_media_dir: "{{ ihs_sdk_media_dir }}"
+
+# ONE fix pack level, not the whole Fixes directory: it holds every level the
+# site ever applied (FP9.0.5.13 ... FP9.0.5.29), and handing them all to
+# imcl updateAll installs the highest one it finds. The level is the one the
+# environment is on (config/<env>.yml, 36_imcl.yml).
+was_fixpack_media_dir: "{{ imcl_repository_base }}/{{ imcl_level | default(imcl_default_level) }}"
 
 # --- Free space checked before an install or a fix pack -------------------
 # On the filesystems that receive the binaries, not on /usr/IBM/WebSphere9,

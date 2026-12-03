@@ -1,0 +1,29 @@
+---
+# Unmount the share that carries the IBM media from an AIX server - the
+# inverse of binaries_mount.yml. AIX only: the role refuses another system.
+#
+#   ansible-playbook -i inventories/aix \
+#       ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml
+#
+# For a server being decommissioned, a share moving to another export
+# (unmount, change site_binaries_repository, binaries_mount.yml), or a built
+# server that no longer needs the media. NOT a node of the build workflow:
+# every install and fix pack job reads from the share, and
+# binaries_mount_check.yml refuses a server where it is not mounted.
+#
+# What is unmounted comes from the inventory, as for the mount:
+# site_binaries_repository, site_binaries_repository_type and
+# was_install_binaries_base_dir. Also removes the /etc/filesystems stanza
+# binaries_share wrote (binaries_unshare_permanent). Unmounting needs root:
+# become (sudo), see roles/binaries_share/defaults/main.yml.
+#
+# A replay changes nothing. A mount point carrying another filesystem is
+# refused, and so is a busy share, with the processes holding it named -
+# unless -e binaries_unshare_force=true.
+
+- name: Unmount the IBM media share
+  hosts: "{{ unmount_hosts | default('was_install') }}"
+  gather_facts: false
+
+  roles:
+    - role: wasevo.websphere.binaries_unshare

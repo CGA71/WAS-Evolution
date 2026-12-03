@@ -1,0 +1,46 @@
+---
+# Start one batch of application server JVMs on every node - the JVMs whose
+# maximum heap falls in the batch's size range (jvm_batches, inventory
+# group_vars/all/45_jvm_batches.yml).
+#
+#   ansible-playbook -i inventories/aix <this> -e jvm_batch=1024
+#   ansible-playbook -i inventories/aix <this> -e jvm_batch=ALL
+#   ansible-playbook -i inventories/aix <this> -e jvm_batch=ALL -e jvm_node=<WAS node>
+#
+# jvm_node - the form's "Node agent" - keeps the JVMs of one node agent: the
+# WAS node name its profile gives (WAS_NODE). ALL, the default: every node.
+#
+#   ansible-playbook -i inventories/aix <this> -e jvm_batch=NODEAGENT -e jvm_nodeagent_start_servers=true
+#
+# jvm_nodeagent_start_servers - the start form's "Start the node's JVMs with
+# the node agent", false by default - starts, once the node agent is up, every
+# application server of its node, batch by batch in increasing size.
+#
+#   ansible-playbook -i inventories/aix <this> -e jvm_batch=NODEAGENT -e jvm_purge_class_cache=true
+#
+# jvm_purge_class_cache - "Purge the shared class cache before the start",
+# false by default - destroys the caches of jvm_class_cache_names first, only
+# when no WAS process of the machine runs.
+#
+# startServer.sh for each JVM of the batch, all at once, waiting for each to
+# be open for e-business (jvm_start_timeout).
+# Everything as the WAS account, through "sudo su - was", the module files in
+# /tmp - the collection's escalation, so it holds with any inventory
+# (playbooks/group_vars/all.yml).
+#
+# ONE PLAYBOOK, ONE JOB TEMPLATE, a batch per launch: the AWX workflow
+# "WAS AIX - Fix pack WAS by JVM batch" runs it once per batch, and any batch can
+# be relaunched alone from its job template.
+
+- name: Start a batch of JVMs
+  # The deployment manager lives on the dmgr hosts, everything else on the
+  # nodes: DMGR asked from the form goes to the dmgr group by itself.
+  hosts: >-
+    {{ jvm_hosts | default('dmgr' if (jvm_batch | default('') | string | upper) == 'DMGR'
+                           else 'nodeagents') }}
+  gather_facts: false
+
+  roles:
+    - role: wasevo.websphere.traditional.jvm_batch
+      vars:
+        jvm_batch_action: start

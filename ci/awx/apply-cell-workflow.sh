@@ -16,7 +16,7 @@
 # workflow - configuration only. Made by hand, in AWX, once:
 #
 #   Machine credential   "ServeurAIX (ansible)": the SSH key of the WAS account
-#                        on ServeurAIX (site_was_user in inventories/aix).
+#                        on ServeurAIX (its username is the connecting account).
 #   WAS credential       of the type apply-templates.sh creates, "WAS
 #                        administrative user": the console user and password.
 #                        Attached here when it exists; until then the
@@ -214,8 +214,15 @@ STEPS=(
   "WAS AIX - 8. Start|$COL/traditional_start.yml|was|config_dmgr_hosts: dmgr"
 )
 
+# Templates of the same inventory that are NOT nodes of the workflow: launched
+# alone, never in the build chain. The unmount would take the media away from
+# every install and fix pack node after it.
+STANDALONE=(
+  "WAS AIX - Binaries share: unmount|$COL/binaries_unmount.yml||unmount_hosts: was_install"
+)
+
 JT_IDS=()
-for step in "${STEPS[@]}"; do
+for step in "${STEPS[@]}" "${STANDALONE[@]}"; do
     IFS='|' read -r name playbook needs_was extra <<<"$step"
     py 'import json,sys
 name, playbook, ask_cred, extra, inv, proj, ee = sys.argv[1:8]
@@ -233,7 +240,8 @@ print(json.dumps(b))' "$name" "$playbook" \
     if [ "$needs_was" = "was" ] && [ -n "$WAS_CRED_ID" ]; then
         api POST "/job_templates/$jt/credentials/" -d "{\"id\": $WAS_CRED_ID}" >/dev/null || true
     fi
-    JT_IDS+=("$jt")
+    # Only STEPS become workflow nodes.
+    if [ "${#JT_IDS[@]}" -lt "${#STEPS[@]}" ]; then JT_IDS+=("$jt"); fi
 done
 
 # ---------------------------------------------------------------------------

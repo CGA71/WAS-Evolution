@@ -1,0 +1,17 @@
+{
+  "name": "WAS AIX shared class cache purge",
+  "description": "Whether the JVM start purges the shared class cache first. Merged into the start form and the fix pack workflow's form by ci/awx/apply-fixpack.sh.",
+  "spec": [
+    {
+      "question_name": "Purge the shared class cache before the start",
+      "question_description": "true: before starting, the caches of jvm_class_cache_names (inventory group_vars/all/45_jvm_batches.yml) are listed and destroyed with the installation's Java (-Xshareclasses:listAllCaches, then name=<cache>,destroy), and the start goes on only once they are gone. Done only when no WAS process runs on the machine: a cache in use is never destroyed, the purge is then skipped and says by whom. In the fix pack workflow, the purge happens at the node agent start, everything being stopped. false: no purge.",
+      "variable": "jvm_purge_class_cache",
+      "type": "multiplechoice",
+      "required": true,
+      "min": 0,
+      "max": 1024,
+      "default": "false",
+      "choices": "false\ntrue"
+    }
+  ]
+}

@@ -395,17 +395,20 @@ more to recover than a refused playbook.
 
 ## 15. CI: validation, build and deploy on the AIX server
 
-No Kubernetes anywhere in the pipeline. [`.gitlab-ci.yml`](.gitlab-ci.yml) has three stages, in the order a WAS installation on a physical AIX server can go wrong:
+No Kubernetes anywhere in the pipeline. [`.gitlab-ci.yml`](.gitlab-ci.yml) has three stages, in the order a WAS installation on a physical AIX server can go wrong, after the one that builds its image:
 
 | Stage | Jobs | What it proves |
 |---|---|---|
+| **image** | `ci-image` *(when needed)* | Builds [`ci/image/Dockerfile`](ci/image/Dockerfile) with kaniko and pushes it to the project's registry as `$CI_IMAGE`: ansible-core, ansible-lint, yamllint, PyYAML, git, ssh and the collections of `collections/requirements.yml`. Runs only when the Dockerfile or `requirements.yml` changes, or with `BUILD_CI_IMAGE=1` |
 | **validation** | `yamllint`, `ansible-lint`, `syntax`, `model-matrix`, `pilot-render`, `stub-unit`, `portal-unit` | The static gates, with no server: the model refuses invalid product × JDK pairs and production without acknowledgement, the whole traditional chain works against a fake cell, the portal logic holds |
 | | `aix:mount` | On ServeurAIX, read-only: the **binaries mount point** is a mount point, of the declared type, readable, and carries the Installation Manager archive and a WAS repository |
 | | `aix:preflight` | The forge preflight on ServeurAIX: AIX filesets (`lslpp`), the AIX Toolbox commands on the default `PATH`, free space |
 | **build** | `aix:install` | Installation Manager, its fix pack pass, WAS, WAS's fix pack pass — read from the mount. Then the four **replayed**: every replay must report `changed=0` (`ci/assert-idempotent.sh`) |
 | **deploy** | `aix:cell` *(manual)* | A check run of the profiles, then the deployment manager and the federated node, the cluster, its members, started — and replayed, `changed=0` again. The administrative password must appear in no log |
 
-The server jobs reach ServeurAIX over SSH from a plain `python:3.12-slim` image with `inventories/aix`. They are **skipped, not failed**, when `AIX_SSH_PRIVATE_KEY` is absent, so a fork still gets the static gates. Build and deploy run on the default branch only, one pipeline at a time (`resource_group: serveur-aix`): two pipelines installing on one server would contend for Installation Manager's lock.
+**No job downloads anything.** Every Python job runs in `$CI_IMAGE` (`$CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG`): no `pip install`, no `apt-get`, no `ansible-galaxy collection install`, and `ansible-lint --offline`. Only `ci-image` reaches pypi.org and galaxy.ansible.com, and only when what the image holds changes; bump `CI_IMAGE_TAG` in the same commit. The project's Container Registry must be enabled (Settings > General > Visibility). To run from another image — an internal registry, AWX's Execution Environment with ansible-lint and yamllint added — set `CI_IMAGE` in the CI/CD variables; behind the TLS-intercepting proxy, `CI_IMAGE_GALAXY_OPTS` (set to `--ignore-certs` in `.gitlab-ci.yml`) goes to ansible-galaxy in the build, and `CI_IMAGE_KANIKO_OPTS` takes `--skip-tls-verify-pull` or `--registry-certificate` should kaniko refuse a certificate.
+
+The server jobs reach ServeurAIX over SSH from that image with `inventories/aix`. They are **skipped, not failed**, when `AIX_SSH_PRIVATE_KEY` is absent, so a fork still gets the static gates. Build and deploy run on the default branch only, one pipeline at a time (`resource_group: serveur-aix`): two pipelines installing on one server would contend for Installation Manager's lock.
 
 CI/CD variables, none of them in the repository:
 
@@ -429,9 +432,30 @@ ansible-playbook -i inventories/aix \
 2. it is a **mount point**: `df -P` names the filesystem the path lives on, and that filesystem must be mounted on the path itself. A directory of `/` that merely exists passes a `stat` and holds nothing, or a stale copy;
 3. the filesystem is of the declared type (`site_binaries_repository_type`: `nfs` matches `nfs3`/`nfs4`), and optionally the declared share (`forge_binaries_check_source`);
 4. the connecting account can read it — on NFS the usual failure is root squashing or a uid that differs between server and client;
-5. it carries the media: `install_im/*.zip` and a `repository.config` under `install_was90/`. Fix packs are counted, not required.
+5. it carries the media: the Installation Manager archive and a WAS `repository.config` (on ServeurAIX, `Imcl/` and `WasND/`), **each only while its product is not installed** — they serve a first install, and a server where `imcl` and WAS are in place is not asked for them. Fix packs are counted, not required.
 
 The same checks run inside `forge_preflight`. `forge_binaries_require_mount: false` accepts a directory filled by hand.
+
+All of it in **three tasks**, without fact gathering: one shell pass reads the path, `df -P`, the filesystem type and the read permission; one `find` looks for every medium at once; one verdict lists **every** problem found, not the first. The job used to take eighteen tasks for the same answer and stopped at the first failure, so an operator fixed one problem per run.
+
+**The mount job, `binaries_mount.yml`, connects like every other job.** SSH opens with the AWX Machine credential's account, never root; that account reads the server in one shell pass — the system (`uname`), whether the mount point **exists**, what is mounted on it — with `become: false`, and no fact gathering. Only what needs root goes through `sudo su -` (`wasevo_become_as: root`): **creating the mount point when it is missing**, the `/etc/filesystems` stanza, `mount`. A mount point that exists is used as it is; a path that exists but is not a directory, or a mount point carrying another filesystem, is refused, never removed nor unmounted. A job whose output shows `root@<host>: Permission denied` failed at the SSH login, before any task: its template is not connecting with the Machine credential (credential missing, or a variable `ansible_user: root` set on the template, the workflow node or the AWX inventory).
+
+### Unmounting the share
+
+[`binaries_unmount.yml`](ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml) (role [`binaries_unshare`](ansible_collections/wasevo/websphere/roles/binaries_unshare/defaults/main.yml), as root through `sudo su -`) is the exact inverse of `binaries_mount.yml`, from the same declaration — `site_binaries_repository`, `site_binaries_repository_type`, `was_install_binaries_base_dir`:
+
+```sh
+ansible-playbook -i inventories/aix     ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml
+```
+
+- **AIX only**: `umount`, `lsfs`, `fuser -cu` and `/etc/filesystems`; any other system is refused;
+- it unmounts the share, then removes the `/etc/filesystems` stanza `binaries_share` wrote — the one carrying its `ANSIBLE MANAGED` marker — so it does not come back at the next boot. A stanza the system administrator wrote is never touched, only reported. `binaries_unshare_permanent: false` unmounts for the running system only;
+- it **refuses** a mount point carrying another filesystem than the declared share: it only unmounts what `binaries_share` mounts;
+- it **refuses** a busy share and names the processes holding it (`fuser -cu`): an `imcl` still running, a shell sitting in it. `-e binaries_unshare_force=true` unmounts it under them (`umount -f`);
+- `binaries_unshare_remove_mount_point: true` also removes the mount point, when empty (`rmdir`); `binaries_share` creates it again;
+- a local filesystem (`site_binaries_repository_type` other than `nfs`) is left alone; a replay changes nothing.
+
+It is **not** a node of the workflow — every install and fix pack node reads from the share — but a template of its own, "WAS AIX - Binaries share: unmount", made by `apply-cell-workflow.sh`: for a server being decommissioned, or a share moving to another export (unmount, change `site_binaries_repository`, mount again). The pipeline runs it in **check mode** only, in `aix:share` after the mount: it reads the mount, says it would unmount it, and unmounts nothing.
 
 ## 16. The AIX server: ServeurAIX
 
@@ -451,19 +475,28 @@ There is no environment group, on purpose: the same server is built as any envir
 |---|---|---|
 | Python 3, `sudo`, `unzip`, `zipinfo` | AIX Toolbox for Open Source Software, under `/opt/freeware`. `prereqs_os` installs the RPMs with the Toolbox's `dnf` when it is there | `forge_preflight`: the commands must be on the **default `PATH`** of a non-interactive session — `ansible.builtin.unarchive` looks for `unzip` and `zipinfo` there only. Add `/opt/freeware/bin` to `PATH` in `/etc/environment` or link them into `/usr/bin` |
 | `bos.adt.libm`, `bos.perf.perfstat`, `xlC.aix61.rte` | AIX installation media, `installp` | `lslpp -Lc`. `prereqs_os` refuses with their names; it does not install filesets |
-| The WAS account (`wasadmin`) with an SSH key and `sudo` | The system administrator | the connection itself |
+| The WAS account `was:was`, owner of `/usr/IBM/WebSphere9` (its home is `/usr/IBM/WebSphere`); the connecting account — the AWX Machine credential's — with an SSH key and `sudo su -` | The system administrator | the connection itself |
 | `nofiles`, `nproc` limits | `prereqs_os`, with `chuser` — the AIX equivalent of `/etc/security/limits.d` | `lsuser`, only the attributes that differ are written |
 | `/app`, `/opt/exploit`, sized | JFS2 filesystems (`crfs`) | `forge_preflight`: free space through `df -Pk` |
-| The binaries share on `/mnt/binaries` | `binaries_share` (`binaries_mount.yml`), through sudo; `/etc/filesystems` stanza | `binaries_mount_check.yml` |
+| The binaries share `nfs-server:/export/was90` on `/tmp/wasinst` | `binaries_share` (`binaries_mount.yml`), as root through `sudo su -`; mounted on demand, no `/etc/filesystems` stanza | `binaries_mount_check.yml` |
 
-`ansible_python_interpreter` is `/opt/freeware/bin/python3` (interpreter discovery does not look there), and Ansible's temporary files go under the account's home, because `/tmp` is often small on AIX.
+`ansible_python_interpreter` is `/opt/freeware/bin/python3` (interpreter discovery does not look there). Ansible's temporary files go to `/tmp` for every play of the collection, because the WAS account must read them (see *Becoming `was` on AIX* below); only the AWX web front, which becomes root, keeps them under the account's home.
+
+**Root through `sudo su -`.** On this site the connecting account may run `sudo su -` and nothing narrower, which Ansible's `sudo` method does not fit: it sends its own command line to sudo. [`playbooks/group_vars/all.yml`](ansible_collections/wasevo/websphere/playbooks/group_vars/all.yml) therefore sets `ansible_become_method: su` with `ansible_become_exe: "sudo su -"`, so every escalation runs as `sudo su - root -c '<module>'` — the operators' own path, and one that works unchanged where an account has full sudo. A sudo password, if one is asked, is the connecting account's, stored in the vault as `vault_site_root_become_password`: the inventory's become password outranks the AWX Machine credential's *Privilege Escalation Password*.
+
+**Three accounts, three roles.** The account Ansible **connects** with is the AWX Machine credential's — the inventory sets no `ansible_user`, which would outrank it (`-u` on a command line, `AIX_SSH_USER` in the pipeline). From it, two escalations, set by the collection itself, [`playbooks/group_vars/all.yml`](ansible_collections/wasevo/websphere/playbooks/group_vars/all.yml) — for every inventory, a site's `was_servers.yml` overriding it: everything that **builds, configures or changes WebSphere** runs as **`was`**, through `sudo su - was`; what changes the **system** — mounting the share, directories, AIX packages and limits (`binaries_share`, `prereqs_os`) — runs as **root** through `sudo su -`, each such task marked `vars: {wasevo_become_as: root}`. WebSphere is never touched as root, so nothing in its tree ends up owned by root. Neither escalation asks a password on this site, so no job needs `was`'s password; should `sudo su -` ever ask one, it goes into the encrypted `90_vault.yml`, opened by an AWX Vault credential: the procedure is [`docs/vault.md`](docs/vault.md).
+
+**Becoming `was` on AIX.** Becoming an account that is neither root nor the connecting one is where AIX departs from Linux. Ansible never pipelines through the `su` method, nor an `async` task (the JVM stop and start are both): each module is copied to the server as the connecting account, then run as `was`, which must be able to read it. Ansible's ways of handing the file over are `setfacl`, `chown`, `chmod +a`, a common group, then a world-readable file — and the first three do not exist or are refused on AIX (no `setfacl`, `chown` to another account refused to a non-root user by `chown_restrict`, `chmod +a` is macOS's). With the temporary files under the connecting account's home, `was` cannot reach them, and the job fails at the switch to `was` — as [`traditional_jvm_stop.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_jvm_stop.yml) did on another server until its working directory was set to `/tmp`. [`playbooks/group_vars/all.yml`](ansible_collections/wasevo/websphere/playbooks/group_vars/all.yml) therefore sets, for every job and whatever the inventory: `ansible_become_exe: sudo su -` for `was` as for root, no become password, `ansible_remote_tmp: /tmp` (one of the two system directories Ansible accepts for this case) and `ansible_shell_allow_world_readable_temp: true` — the module file is readable for the seconds it runs and carries no secret. A group shared by the connecting account and `was` is narrower: set `ansible_common_remote_group` to it in the same file, and Ansible uses `chgrp` and `chmod g+rx`, both allowed on AIX. **Whatever the inventory.** These settings are the collection's, not an inventory's: Ansible reads [`playbooks/group_vars/all.yml`](ansible_collections/wasevo/websphere/playbooks/group_vars/all.yml) for every playbook of the collection. They used to live only in the AIX inventory's `was_servers` group, so a host outside it — the inventory `inventories/was`, an AWX inventory built without the group — fell back to Ansible's default, `sudo` to root: WebSphere tasks ran as root, or were refused by a `sudo su -` rule. Playbook `group_vars/all` outranks the inventory's `group_vars/all` but not its named groups, so a site still overrides them per group: [`was_servers.yml`](inventories/aix/group_vars/was_servers.yml) keeps only the site's own (the vaulted become password if one is ever asked, IHS stopped as root), and [`awx_web.yml`](inventories/aix/group_vars/awx_web.yml) puts the AWX web front back on plain `sudo` to root. The pipeline checks it on every push: [`ci/test-escalation.sh`](ci/test-escalation.sh) resolves, with `ansible-inventory --playbook-dir` and without contacting anything, what a job would use for each WAS host of both inventories and for the web front.
+
+**The share as the site lays it out.** The media is `nfs-server:/export/was90`, mounted on `/tmp/wasinst` — `Imcl`, `WasND`, `Supplement`, `SdkJava8`, then `Fixes/FP9.0.5.<n>/{WAS,SDK,IHSPLG}`. [`25_install_dirs.yml`](inventories/aix/group_vars/all/25_install_dirs.yml) points each install role at its directory, and the fix pack job at **one** level, `Fixes/FP9.0.5.28` (the level of the response files): `Fixes/` holds every level since 9.0.5.13, and `imcl updateAll` given them all would install the highest.
 
 ### The DSI's environments: a family and an instance
 
-The DSI runs four environment families — **DEV** (development), **VAL** (validation), **PREPROD** and **PROD** — and each can be refined per project with a two-digit instance: `DEV01`, `DEV02`, `VAL01`, `PREPROD01`… They are declared as **site data** in [`inventories/aix/group_vars/all/10_environment.yml`](inventories/aix/group_vars/all/10_environment.yml), never in the collection:
+The DSI runs five environment families — **TEST**, **DEV** (development), **VAL** (validation), **PREPROD** and **PROD** — and each can be refined per project with a two-digit instance: `DEV01`, `DEV02`, `VAL01`, `PREPROD01`… They are declared as **site data** in [`inventories/aix/group_vars/all/10_environment.yml`](inventories/aix/group_vars/all/10_environment.yml), never in the collection:
 
 ```yaml
 was_environment_families:
+  TEST:    {tier: non_prod, long_name: Test}
   DEV:     {tier: non_prod, long_name: Developpement}
   VAL:     {tier: non_prod, long_name: Validation}
   PREPROD: {tier: non_prod, long_name: Preproduction}
@@ -472,6 +505,42 @@ was_environment_instance_pattern: "[0-9]{2}"
 ```
 
 With families declared, the `model` role accepts a code only if it is a family, alone or followed by an instance (`DEV`, `DEV01`, `VAL02`, `PROD`), and refuses anything else (`XYZ01`, `DEV1`). **The family decides the tier**: only PROD is production — a PROD run still needs `model_allow_production` or the workflow's approval — and a `was_environment_tier` that contradicts the family is refused, not corrected. The long name follows (`Developpement 01`). An inventory that declares no families keeps the open behaviour: any usable code, tier as an input. Codes are up to ten characters (`PREPROD01` is nine).
+
+### The imcl response files: templates, one configuration per environment
+
+The fix pack jobs **WAS AIX - 2. Fix packs: Installation Manager** and **WAS AIX - 4. Fix packs: WAS** run one playbook, [`lab_apply_fixpacks.yml`](ansible_collections/wasevo/websphere/playbooks/lab_apply_fixpacks.yml), with one form (`ci/awx/surveys/fixpack.json`, attached by `apply-survey.sh`):
+
+| Question | Variable | Default |
+|---|---|---|
+| Component | `fixpack_component` | `was-sdk` — one or several of `was`, `sdk`, `was-sdk`, `ihs`, `plg`, `ihs-plg` |
+| WAS / IHS / PLG version | `fixpack_was_version`, `fixpack_ihs_version`, `fixpack_plg_version` | `9.0.5.28` |
+| SDK version | `fixpack_sdk_version` | `8.0.8.65` |
+| WAS home | `fixpack_was_home` | the inventory's `was_home` — several, comma-separated; none in the role |
+| IHS home / PLG home | `fixpack_ihs_home`, `fixpack_plg_home` | the inventory's `ihs_home`, `plugin_home` — none in the role |
+
+**Set on the AWX workflow rather than on the node**, these variables are extra vars of every node of the workflow, and outrank the form — nodes 2 and 4 then receive the same answers. **Component is a multiple select**: one or several of `was`, `sdk`, `was-sdk`, `ihs`, `plg`, `ihs-plg`, each product updated once, WAS before its SDK, IHS before the plugin. AWX sends a multiple select as a list even with one box ticked; the role reads a list, a single value, or values separated by commas (`-e fixpack_component=was,ihs-plg`). It used to accept one string only and failed on *unhashable type: 'list'*. A value outside the list — `im`, say: Installation Manager is not updated by this form — is refused by name. The variable is `fixpack_component`; `fixpack_components` (with an s) was the role's own catalogue, which an extra var of that name replaced (*'list object' has no attribute 'keys'*): the catalogue is now `fixpack_component_catalog`, and `fixpack_components` is refused.
+
+For each product of the component, the job reads the version installed — `<home>/bin/versionInfo.sh`, in the block whose `ID` is the product's (`ND`, `IHS`, `PLG`): it lists the SDK too, first, and its first `Version` line used to be read as WAS's — `<home>/<was_java_bin_subdir>/java -version` for the SDK, the subdirectory (`java/8.0/bin`) declared in the inventory's [`25_install_dirs.yml`](inventories/aix/group_vars/all/25_install_dirs.yml) — and when it differs from the one asked: it finds the full package name in the level's repository (`imcl listAvailablePackages` on `Fixes/FP<version>/WAS|IHSPLG`, `Fixes/FP*/SDK/<version>`), the home's Installation Manager profile in `installed.xml` (its `<location id=… kind='product' path=…>` entries), renders a response file ([`fixpack.xml.j2`](ansible_collections/wasevo/websphere/roles/traditional/was_fixpack/templates/fixpack.xml.j2)) and runs `imcl input`. No cell, node or profile name. Every task runs through `sudo su - was` (`site_was_user`), the collection's escalation ([`playbooks/group_vars/all.yml`](ansible_collections/wasevo/websphere/playbooks/group_vars/all.yml)) — never as root: imcl run as root fails on *The registry information does not exist or does not match*. It stops nothing and refuses while a java or httpd of a home to update runs. A home without the product is left alone, so job 2, before WAS is installed, changes nothing.
+
+The deployment manager, IHS and JVM batch fix pack jobs (section 26) use the environment's response files below instead.
+
+**The come back — undoing a fix pack.** The job **WAS AIX - Fix pack: come back** ([`traditional_fixpack_rollback.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_rollback.yml), form [`fixpack-rollback.json`](ci/awx/surveys/fixpack-rollback.json), declared by [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) brings `was`, `sdk`, `was-sdk`, `ihs`, `plg` or `ihs-plg` back to the level they were at: the same role, `was_fixpack`, with `fixpack_action: rollback`. The form asks the component and the level to come back to, only for the products chosen (the others are left empty); the homes are the inventory's. For each product the job reads the version installed and, when the one asked is **older**, finds its full package name in its repository on the share, renders a response file with a `<rollback>` instead of an `<install>` and runs `imcl input`: Installation Manager restores the files it kept at the update, the repository serving when it kept none. A version newer than the one installed is refused (that is the fix pack), and the fix pack job now refuses an older one, naming the come back. Like the fix pack, it stops nothing and refuses while a java or httpd of a home to roll back runs: stop the JVMs, the node agent, the deployment manager or IHS first, start them after. Afterwards the versions are read again and must be the ones asked. Installation Manager itself is never rolled back: a newer Installation Manager runs the older packages.
+
+```sh
+ansible-playbook $E $COL/traditional_fixpack_rollback.yml -e fixpack_component=was-sdk     -e fixpack_was_version=9.0.5.27 -e fixpack_sdk_version=8.0.8.60
+```
+
+**The repository is the guarantor of what each environment runs.** Three places, one mechanism:
+
+| File | Holds |
+|---|---|
+| [`group_vars/all/36_imcl.yml`](inventories/aix/group_vars/all/36_imcl.yml) | what never changes: the component catalogue, the fix pack levels (versions, SDK directory), the offering ids and features, the trees (`IMShared`, `AppServer`, `IHS9`, `Plugins9`), the IHS settings every instance shares |
+| [`config/<env>.yml`](inventories/aix/config/) | what differs per environment: its level, and per server the WAS profile id and the IHS instances — `site: SITEA` is enough for a multi-site server, the rest is derived |
+| [`templates/imcl/`](inventories/aix/templates/imcl/) | the response files as Jinja templates: `was.xml.j2` (WAS, WASDMR), `ihsplg.xml.j2` (IHSPLG) |
+
+The generic role [`env_config`](ansible_collections/wasevo/websphere/roles/env_config/defaults/main.yml) loads `config/<family>.yml` from the answer — `DEV01` reads `dev.yml` — and is meant for the other roles too. The job then renders one file per component, as `was`, 0600, runs `imcl input <file> -repositories <share>/Fixes/<level>/{WAS|IHSPLG},<…>/SDK/<sdk>`, checks with `listInstalledPackages` that every offering is at its level, and removes the file. Job type *Check* renders and shows without running imcl.
+
+The fifteen files rebuilt from the servers were used once, to prove the templates render exactly what each server used (all fifteen matched), then removed: the repository, not the share, is now the source. They remain in the git history.
 
 ### Building it by hand
 
@@ -483,11 +552,11 @@ ansible-playbook -i inventories/aix $COL/binaries_mount.yml
 ansible-playbook -i inventories/aix $COL/binaries_mount_check.yml
 ansible-playbook $E $COL/forge_preflight.yml -e forge_preflight_hosts=was_install -e forge_preflight_check_dirs=false
 ansible-playbook $E $COL/lab_install_im.yml
-ansible-playbook $E $COL/lab_apply_fixpacks.yml
 ansible-playbook $E $COL/lab_install_was.yml
 ansible-playbook $E $COL/lab_install_ihs.yml
 ansible-playbook $E $COL/lab_install_plugin.yml
-ansible-playbook $E $COL/lab_apply_fixpacks.yml
+ansible-playbook $E $COL/lab_apply_fixpacks.yml -e fixpack_component=was-sdk
+ansible-playbook $E $COL/lab_apply_fixpacks.yml -e fixpack_component=ihs-plg
 ansible-playbook $E $COL/lab_create_profiles.yml -e profile_hosts=was_install -e was_topology=nd -e @admin.json
 ansible-playbook $E $COL/traditional_cluster.yml -e config_dmgr_hosts=dmgr -e @admin.json
 ansible-playbook $E $COL/traditional_cluster_members.yml -e config_dmgr_hosts=dmgr -e @admin.json
@@ -1412,14 +1481,16 @@ bash ci/awx/apply-templates.sh            # the configuration templates 9-23, ap
 | 0a. Binaries share: mount | `binaries_mount.yml` | role `binaries_share`; first, nothing runs without it |
 | 0. Binaries mount point | `binaries_mount_check.yml` | Stops the workflow before anything is unpacked if the share is not there |
 | 1. Installation Manager | `lab_install_im.yml` | with `prereqs_os` first |
-| 2. Fix packs: Installation Manager | `lab_apply_fixpacks.yml` | lifts IM to the level WAS needs |
+| 2. Fix packs: Installation Manager | `lab_apply_fixpacks.yml` | the fix pack form; before WAS is installed it finds nothing and changes nothing |
 | 3. WAS | `lab_install_was.yml` | |
 | 3b. IHS | `lab_install_ihs.yml` | role `ihs_install`; left alone when already installed |
 | 3c. Web server plugin | `lab_install_plugin.yml` | role `plugin_install`; left alone when already installed |
-| 4. Fix packs: WAS | `lab_apply_fixpacks.yml` | the same playbook, a second template; also patches IHS and the plugin |
+| 4. Fix packs: WAS | `lab_apply_fixpacks.yml` | the same playbook and form: the component, its version, its home |
 | 5. Profiles | `lab_create_profiles.yml` | deployment manager, then the federated node |
 | 6. Cluster · 7. Cluster members · 8. Start | | `config_dmgr_hosts: dmgr` |
 | 9 – 24 | J2C, JDBC, shared libraries, SIBus, JMS, transactions, EJB, CDI, JPA, SSL, security, policy sets, dynamic cache, logging, PMI, log root (`traditional_log_root.yml`) | by `apply-templates.sh` |
+
+Outside the chain, on the same inventory: **WAS AIX - Binaries share: unmount** (`binaries_unmount.yml`, role `binaries_unshare`), launched alone — a node of it would take the media away from every node after it.
 
 Made by hand in AWX, once: the machine credential "ServeurAIX (ansible)" (the WAS account's SSH key) and a credential of the type "WAS administrative user", which `apply-templates.sh` creates. Until that credential exists, the templates that need it ask for it at launch.
 
@@ -1614,6 +1685,50 @@ An AWX survey cannot list what is in a cell: its choices are fixed when the temp
 
 Installing it: run `apply-application-workflows.sh`, launch "Applications - portal" once (the `awx_web` group: the web server in front of AWX), include the rendered `applications.nginx.conf` — or `.httpd.conf` — in that server's configuration, reload it, open `https://<awx>/wasevo/applications/`.
 
+
+## 26. Fix packs: the deployment manager, WAS by JVM batch, IHS and plugin
+
+Three paths, in this order, each with its own stop and start. Each one applies the environment's response file (section 16) for its component — and **the Java SDK goes with it**: every template carries `com.ibm.java.jdk.v8` beside the product, imcl updates both in one `input`, and the job checks both levels afterwards.
+
+| # | What | AWX | Sequence |
+|---|---|---|---|
+| 1 | **The deployment manager** — first, alone | job *WAS AIX - Fix pack: deployment manager* ([`traditional_fixpack_dmgr.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_dmgr.yml)) | stop the deployment manager → WASDMR (WAS ND + SDK) → start it |
+| 2 | **WAS on the nodes** — many JVMs | workflow *WAS AIX - Fix pack WAS by JVM batch* | stop 512 → 1024 → 1536 → 2048 → stop the node agent → WAS (WAS ND + SDK) → start the node agent → start 512 → … → 2048 |
+| 3 | **IHS and the plugin** | job *WAS AIX - Fix pack: IHS and plugin* ([`traditional_fixpack_ihs.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_ihs.yml), role [`ihs_fixpack`](ansible_collections/wasevo/websphere/roles/traditional/ihs_fixpack/defaults/main.yml)) | stop every Apache instance → IHSPLG (IHS + plugin + SDK) → start every instance |
+
+The three ask **Environment** and **Server** (`ci/awx/surveys/fixpack-target.json`); [`ci/awx/apply-fixpack.sh`](ci/awx/apply-fixpack.sh) declares them. When a fix pack fails, what it was applied to stays stopped: starting binaries a failed update left half-written is not a decision a playbook takes.
+
+### JVM batches
+
+A node carries many JVMs. Stopping or starting them all at once is a memory and CPU storm; one at a time takes hours. So they are stopped and started **by batch**: a batch is every application server JVM whose maximum heap falls in a size range, handled all at once.
+
+| Batch | JVMs |
+|---|---|
+| `512` | `-Xmx` ≤ 512 MB |
+| `1024` | ≤ 1024 MB |
+| `1536` | ≤ 1536 MB |
+| `2048` | ≤ 2048 MB |
+| `ALL` | every application server of the node, those above the last bound included |
+| `NODEAGENT` | the node agent (`stopNode.sh` / `startNode.sh`) |
+| `DMGR` | the deployment manager (`stopManager.sh` / `startManager.sh`) |
+
+The size batches are **modifiable** in [`group_vars/all/45_jvm_batches.yml`](inventories/aix/group_vars/all/45_jvm_batches.yml) — add one, move a bound — with the timeouts and a list of JVMs never touched. A JVM's heap is `-Xmx` in its generic JVM arguments, else its *maximum heap size*, else 256 MB.
+
+The role [`jvm_batch`](ansible_collections/wasevo/websphere/roles/traditional/jvm_batch/defaults/main.yml) reads the node from each profile's own configuration (`setupCmdLine.sh`, `serverindex.xml`, `server.xml`) — no name is composed — and runs the stop command of every process of the batch at once; one still alive after `jvm_stop_timeout` (300 s) is **killed**, SIGTERM then SIGKILL after `jvm_kill_grace` (30 s). Starting runs the start command the same way. Everything as `was`, which owns the processes — a kill reaches nothing else.
+
+**WAS AIX - JVM stop by batch** and **WAS AIX - JVM start by batch** ([`traditional_jvm_stop.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_jvm_stop.yml), [`traditional_jvm_start.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_jvm_start.yml)) are the workflow's nodes, and can be launched alone to relaunch or restart one batch.
+
+**Choosing the node agent — `jvm_node`.** Both job templates also ask **Node agent** (`jvm_node`, [`jvm-batch.json`](ci/awx/surveys/jvm-batch.json)): the WAS node whose JVMs are stopped or started, as its profile names it (`WAS_NODE` in `bin/setupCmdLine.sh`) — read on the server, never composed. `ALL`, the default, acts on every node of the run. With a node named, a host that does not carry it leaves the run with nothing done, and a name no host carries is refused before anything is touched, with the nodes found. `DMGR` ignores it. The variable is meant for future workflows too: a workflow survey question on `jvm_node` reaches every stop and start node of the workflow (`-e jvm_node=<node>` from the command line). The fix pack workflow does not ask it: a WAS fix pack needs every JVM of every node down.
+
+**Starting a node agent with its JVMs — `jvm_nodeagent_start_servers`.** The start template also asks **Start the node's JVMs with the node agent** (`jvm_nodeagent_start_servers`, [`jvm-nodeagent-start.json`](ci/awx/surveys/jvm-nodeagent-start.json), `false` by default). With **JVM batch** `NODEAGENT` and `true`, once the node agent is up, every application server of its node — the one asked in **Node agent**, or every node — is started too, **batch by batch** in increasing size (512, 1024, 1536, 2048, then the ones above the last bound), the JVMs of a batch all at once, and the job fails if one of them is not running at the end; `jvm_batch_exclude` is respected. `false`: the node agent alone. Ignored for any other batch and by the stop template. WAS's own monitoring policy (`nodeRestartState`) is not changed: it would start every JVM at once. [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh) merges this question into the start form (forms joined by `+`); the fix pack workflow leaves it at `false`, since it starts the batches itself.
+
+**Purging the shared class cache — `jvm_purge_class_cache`.** The start template and the workflow *WAS AIX - Fix pack WAS by JVM batch* ask **Purge the shared class cache before the start** (`jvm_purge_class_cache`, [`jvm-class-cache.json`](ci/awx/surveys/jvm-class-cache.json), `false` by default). With `true`, before starting, the role lists the caches with the installation's Java (`<was_java_bin_dir>/java -Xshareclasses:listAllCaches` — `was_java_bin_dir`, `<was_home>/<was_java_bin_subdir>`, is declared in [`25_install_dirs.yml`](inventories/aix/group_vars/all/25_install_dirs.yml) beside `was_home`), destroys each cache of `jvm_class_cache_names` that is listed (`-Xshareclasses:name=<cache>,destroy`), lists them again and fails if one is still there — the Java utility options never start a VM, so their return code proves nothing and the second listing does. The names are the site's, in [`45_jvm_batches.yml`](inventories/aix/group_vars/all/45_jvm_batches.yml) (`webspherev9_8.0_64_was`). **Never on a cache in use**: if a WAS process of the machine runs — the node agent, the deployment manager, any JVM — the purge is skipped, the processes named, and the start goes on. In the fix pack workflow the answer reaches every start node, and the purge happens at the node agent start, when everything is stopped after the fix pack; the later batch starts find the node agent running and skip it. Ignored by the stop.
+
+### IHS instances
+
+An IHS profile is an Apache instance. The instances of a server are its IHSPLG entries in `config/<env>.yml` — the list the response file is rendered from, so what is stopped is exactly what is updated. Each is stopped with `apachectl -k stop`, killed past `ihs_stop_timeout` (its workers, then the parent), and started with `apachectl -k start`. As **root** on this site (`ihs_control_become_as: root`, [`group_vars/was_servers.yml`](inventories/aix/group_vars/was_servers.yml)): the Apache parent process runs as root and its workers as `was`, so only root can signal it.
+
+The CI jobs `jvm-batch` run both scripts against fakes: discovery and heap reading, the stop, the kill of a process that ignores it, the start, the node agent, the Apache instances.
 
 ---
 
@@ -1989,17 +2104,20 @@ dans un état bien plus coûteux à récupérer qu'un playbook refusé.
 
 ## 15. CI : validation, build et deploy sur le serveur AIX
 
-Aucun Kubernetes dans le pipeline. [`.gitlab-ci.yml`](.gitlab-ci.yml) a trois étapes, dans l'ordre où une installation WAS sur un serveur AIX physique peut échouer :
+Aucun Kubernetes dans le pipeline. [`.gitlab-ci.yml`](.gitlab-ci.yml) a trois étapes, dans l'ordre où une installation WAS sur un serveur AIX physique peut échouer, après celle qui construit son image :
 
 | Étape | Jobs | Ce qu'elle prouve |
 |---|---|---|
+| **image** | `ci-image` *(si besoin)* | Construit [`ci/image/Dockerfile`](ci/image/Dockerfile) avec kaniko et la pousse dans le registre du projet sous `$CI_IMAGE` : ansible-core, ansible-lint, yamllint, PyYAML, git, ssh et les collections de `collections/requirements.yml`. Ne tourne que si le Dockerfile ou `requirements.yml` change, ou avec `BUILD_CI_IMAGE=1` |
 | **validation** | `yamllint`, `ansible-lint`, `syntax`, `model-matrix`, `pilot-render`, `stub-unit`, `portal-unit` | Les contrôles statiques, sans serveur : le modèle refuse les couples produit × JDK invalides et la production non acquittée, toute la chaîne traditionnelle fonctionne contre une fausse cellule, la logique du portail tient |
 | | `aix:mount` | Sur ServeurAIX, en lecture seule : le **point de montage des binaires** est bien un point de montage, du type déclaré, lisible, et porte l'archive d'Installation Manager et un dépôt WAS |
 | | `aix:preflight` | Le preflight de la forge sur ServeurAIX : filesets AIX (`lslpp`), commandes de l'AIX Toolbox dans le `PATH` par défaut, espace libre |
 | **build** | `aix:install` | Installation Manager, sa passe de fix packs, WAS, la passe de fix packs de WAS — lus sur le montage. Puis les quatre **rejoués** : chaque rejeu doit rapporter `changed=0` (`ci/assert-idempotent.sh`) |
 | **deploy** | `aix:cell` *(manuel)* | Un run en check des profils, puis le gestionnaire de déploiement et le nœud fédéré, le cluster, ses membres, démarrés — et rejoués, `changed=0` encore. Le mot de passe d'administration ne doit apparaître dans aucun log |
 
-Les jobs serveur joignent ServeurAIX en SSH depuis une simple image `python:3.12-slim`, avec `inventories/aix`. Ils sont **sautés, pas en échec**, quand `AIX_SSH_PRIVATE_KEY` est absente : un fork garde les contrôles statiques. Build et deploy ne tournent que sur la branche par défaut, un pipeline à la fois (`resource_group: serveur-aix`) : deux pipelines installant sur un même serveur se disputeraient le verrou d'Installation Manager.
+**Aucun job ne télécharge plus rien.** Chaque job Python tourne dans `$CI_IMAGE` (`$CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG`) : ni `pip install`, ni `apt-get`, ni `ansible-galaxy collection install`, et `ansible-lint --offline`. Seul `ci-image` va sur pypi.org et galaxy.ansible.com, et seulement quand le contenu de l'image change ; incrémenter `CI_IMAGE_TAG` dans le même commit. Le Container Registry du projet doit être activé (Settings > General > Visibility). Pour utiliser une autre image — un registre interne, l'Execution Environment d'AWX complété d'ansible-lint et yamllint — définir `CI_IMAGE` dans les variables CI/CD ; derrière le proxy qui intercepte le TLS, `CI_IMAGE_GALAXY_OPTS` (à `--ignore-certs` dans `.gitlab-ci.yml`) est passé à ansible-galaxy pendant la construction, et `CI_IMAGE_KANIKO_OPTS` accepte `--skip-tls-verify-pull` ou `--registry-certificate` si kaniko refuse un certificat.
+
+Les jobs serveur joignent ServeurAIX en SSH depuis cette image, avec `inventories/aix`. Ils sont **sautés, pas en échec**, quand `AIX_SSH_PRIVATE_KEY` est absente : un fork garde les contrôles statiques. Build et deploy ne tournent que sur la branche par défaut, un pipeline à la fois (`resource_group: serveur-aix`) : deux pipelines installant sur un même serveur se disputeraient le verrou d'Installation Manager.
 
 Variables CI/CD, aucune dans le dépôt :
 
@@ -2023,9 +2141,30 @@ ansible-playbook -i inventories/aix \
 2. c'est un **point de montage** : `df -P` nomme le système de fichiers qui porte le chemin, et ce système de fichiers doit être monté sur le chemin lui-même. Un répertoire de `/` qui existe simplement passe un `stat` et ne contient rien, ou une copie périmée ;
 3. le système de fichiers est du type déclaré (`site_binaries_repository_type` : `nfs` accepte `nfs3`/`nfs4`), et en option le partage déclaré (`forge_binaries_check_source`) ;
 4. le compte de connexion peut le lire — sur NFS, l'échec habituel est le root squashing ou un uid différent entre serveur et client ;
-5. il porte les médias : `install_im/*.zip` et un `repository.config` sous `install_was90/`. Les fix packs sont comptés, pas exigés.
+5. il porte les médias : l'archive Installation Manager et un `repository.config` WAS (sur ServeurAIX, `Imcl/` et `WasND/`), **chacun seulement tant que son produit n'est pas installé** — ils servent à une première installation, et un serveur où `imcl` et WAS sont en place n'en a pas besoin. Les fix packs sont comptés, pas exigés.
 
 Les mêmes contrôles tournent dans `forge_preflight`. `forge_binaries_require_mount: false` accepte un répertoire rempli à la main.
+
+Le tout en **trois tâches**, sans collecte de faits : un passage shell lit le chemin, `df -P`, le type de système de fichiers et le droit de lecture ; un seul `find` cherche tous les médias ; un verdict unique liste **tous** les problèmes trouvés, pas le premier. Le job prenait dix-huit tâches pour la même réponse et s'arrêtait au premier échec, si bien qu'un exploitant corrigeait un problème par lancement.
+
+**Le job de montage, `binaries_mount.yml`, se connecte comme tous les autres jobs.** La session SSH s'ouvre avec le compte de la credential Machine AWX, jamais en root ; ce compte lit le serveur en un seul passage shell — le système (`uname`), si le point de montage **existe**, ce qui est monté dessus — avec `become: false`, sans collecte de faits. Seul ce qui exige root passe par `sudo su -` (`wasevo_become_as: root`) : **créer le point de montage s'il manque**, la stanza `/etc/filesystems`, `mount`. Un point de montage existant est utilisé tel quel ; un chemin qui existe sans être un répertoire, ou un point de montage portant un autre système de fichiers, est refusé, jamais supprimé ni démonté. Un job dont la sortie montre `root@<hôte>: Permission denied` a échoué à l'ouverture SSH, avant toute tâche : son template ne se connecte pas avec la credential Machine (credential absente, ou variable `ansible_user: root` posée sur le template, le nœud du workflow ou l'inventaire AWX).
+
+### Démonter le partage
+
+[`binaries_unmount.yml`](ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml) (rôle [`binaries_unshare`](ansible_collections/wasevo/websphere/roles/binaries_unshare/defaults/main.yml), en root par `sudo su -`) est l'inverse exact de `binaries_mount.yml`, à partir de la même déclaration — `site_binaries_repository`, `site_binaries_repository_type`, `was_install_binaries_base_dir` :
+
+```sh
+ansible-playbook -i inventories/aix     ansible_collections/wasevo/websphere/playbooks/binaries_unmount.yml
+```
+
+- **AIX uniquement** : `umount`, `lsfs`, `fuser -cu` et `/etc/filesystems` ; tout autre système est refusé ;
+- il démonte le partage, puis retire la stanza `/etc/filesystems` écrite par `binaries_share` — celle qui porte son marqueur `ANSIBLE MANAGED` — pour qu'il ne revienne pas au prochain redémarrage. Une stanza écrite par l'administrateur système n'est jamais touchée, seulement signalée. `binaries_unshare_permanent: false` démonte pour le système en cours seulement ;
+- il **refuse** un point de montage qui porte un autre système de fichiers que le partage déclaré : il ne démonte que ce que `binaries_share` monte ;
+- il **refuse** un partage occupé et nomme les processus qui le tiennent (`fuser -cu`) : un `imcl` encore en cours, un shell positionné dedans. `-e binaries_unshare_force=true` le démonte sous eux (`umount -f`) ;
+- `binaries_unshare_remove_mount_point: true` retire aussi le point de montage, s'il est vide (`rmdir`) ; `binaries_share` le recrée ;
+- un système de fichiers local (`site_binaries_repository_type` autre que `nfs`) est laissé tel quel ; un rejeu ne change rien.
+
+Ce n'est **pas** un nœud du workflow — chaque nœud d'installation et de fix pack lit le partage — mais un template à part, « WAS AIX - Binaries share: unmount », créé par `apply-cell-workflow.sh` : pour un serveur qu'on décommissionne, ou un partage qui change d'export (démonter, changer `site_binaries_repository`, remonter). Le pipeline ne le lance qu'en **mode check**, dans `aix:share` après le montage : il lit le montage, dit qu'il le démonterait, et ne démonte rien.
 
 ## 16. Le serveur AIX : ServeurAIX
 
@@ -2045,19 +2184,28 @@ Pas de groupe d'environnement, volontairement : le même serveur se construit so
 |---|---|---|
 | Python 3, `sudo`, `unzip`, `zipinfo` | AIX Toolbox for Open Source Software, sous `/opt/freeware`. `prereqs_os` installe les RPM avec le `dnf` de la Toolbox quand il est là | `forge_preflight` : les commandes doivent être dans le **`PATH` par défaut** d'une session non interactive — `ansible.builtin.unarchive` n'y cherche `unzip` et `zipinfo` que là. Ajouter `/opt/freeware/bin` au `PATH` dans `/etc/environment`, ou les lier dans `/usr/bin` |
 | `bos.adt.libm`, `bos.perf.perfstat`, `xlC.aix61.rte` | Médias d'installation AIX, `installp` | `lslpp -Lc`. `prereqs_os` refuse en les nommant ; il n'installe pas de filesets |
-| Le compte WAS (`wasadmin`) avec une clé SSH et `sudo` | L'administrateur système | la connexion elle-même |
+| Le compte WAS `was:was`, propriétaire de `/usr/IBM/WebSphere9` (son home est `/usr/IBM/WebSphere`) ; le compte de connexion — celui de la credential Machine AWX — avec une clé SSH et `sudo su -` | L'administrateur système | la connexion elle-même |
 | Limites `nofiles`, `nproc` | `prereqs_os`, avec `chuser` — l'équivalent AIX de `/etc/security/limits.d` | `lsuser` ; seuls les attributs différents sont écrits |
 | `/app`, `/opt/exploit`, dimensionnés | Systèmes de fichiers JFS2 (`crfs`) | `forge_preflight` : espace libre par `df -Pk` |
-| Le partage des binaires sur `/mnt/binaries` | `binaries_share` (`binaries_mount.yml`), par sudo ; stanza `/etc/filesystems` | `binaries_mount_check.yml` |
+| Le partage des binaires `nfs-server:/export/was90` sur `/tmp/wasinst` | `binaries_share` (`binaries_mount.yml`), en root via `sudo su -` ; monté à la demande, sans stanza `/etc/filesystems` | `binaries_mount_check.yml` |
 
-`ansible_python_interpreter` vaut `/opt/freeware/bin/python3` (la découverte d'interpréteur n'y regarde pas), et les fichiers temporaires d'Ansible vont sous le home du compte, car `/tmp` est souvent petit sur AIX.
+`ansible_python_interpreter` vaut `/opt/freeware/bin/python3` (la découverte d'interpréteur n'y regarde pas). Les fichiers temporaires d'Ansible vont dans `/tmp` pour chaque play de la collection, car le compte WAS doit pouvoir les lire (voir *Devenir `was` sur AIX* ci-dessous) ; seul le frontal web d'AWX, qui devient root, les garde sous le home du compte.
+
+**Root par `sudo su -`.** Sur ce site, le compte de connexion peut lancer `sudo su -` et rien de plus restreint, ce que la méthode `sudo` d'Ansible ne sait pas faire : elle envoie sa propre ligne de commande à sudo. [`playbooks/group_vars/all.yml`](ansible_collections/wasevo/websphere/playbooks/group_vars/all.yml) pose donc `ansible_become_method: su` avec `ansible_become_exe: "sudo su -"` : chaque élévation s'exécute en `sudo su - root -c '<module>'` — le chemin des exploitants, qui fonctionne tel quel là où un compte a sudo complet. Le mot de passe sudo, s'il est demandé, est celui du compte de connexion, rangé dans le vault sous `vault_site_root_become_password` : le mot de passe d'élévation de l'inventaire l'emporte sur le *Privilege Escalation Password* de la credential Machine AWX.
+
+**Trois comptes, trois rôles.** Le compte avec lequel Ansible **se connecte** est celui de la credential Machine AWX — l'inventaire ne fixe aucun `ansible_user`, qui l'emporterait sur elle (`-u` en ligne de commande, `AIX_SSH_USER` dans le pipeline). À partir de lui, deux élévations, réglées par la collection elle-même, [`playbooks/group_vars/all.yml`](ansible_collections/wasevo/websphere/playbooks/group_vars/all.yml) — pour tout inventaire, le `was_servers.yml` d'un site l'emportant : tout ce qui **construit, configure ou modifie WebSphere** s'exécute en **`was`**, par `sudo su - was` ; ce qui change le **système** — monter le partage, l'arborescence, les paquets et limites AIX (`binaries_share`, `prereqs_os`) — s'exécute en **root** par `sudo su -`, chaque tâche concernée marquée `vars: {wasevo_become_as: root}`. WebSphere n'est jamais touché en root : rien dans son arborescence ne finit propriété de root. Aucune des deux élévations ne demande de mot de passe sur ce site, aucun job n'a donc besoin du mot de passe de `was` ; si `sudo su -` venait à en demander un, il irait dans le fichier chiffré `90_vault.yml`, ouvert par une credential Vault AWX : la procédure est dans [`docs/vault.md`](docs/vault.md).
+
+**Devenir `was` sur AIX.** Devenir un compte qui n'est ni root ni le compte de connexion, c'est là qu'AIX s'écarte de Linux. Ansible ne fait jamais de pipelining avec la méthode `su`, ni pour une tâche `async` (l'arrêt et le démarrage des JVM le sont) : chaque module est copié sur le serveur au nom du compte de connexion, puis exécuté en `was`, qui doit pouvoir le lire. Pour lui passer le fichier, Ansible essaie `setfacl`, `chown`, `chmod +a`, un groupe commun, puis un fichier lisible par tous — et les trois premiers n'existent pas ou sont refusés sur AIX (pas de `setfacl`, `chown` vers un autre compte refusé à un non-root par `chown_restrict`, `chmod +a` est propre à macOS). Avec les fichiers temporaires sous le home du compte de connexion, `was` ne peut pas les atteindre, et le job échoue au passage en `was` — comme [`traditional_jvm_stop.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_jvm_stop.yml) sur un autre serveur, jusqu'à ce que son répertoire de travail soit `/tmp`. [`playbooks/group_vars/all.yml`](ansible_collections/wasevo/websphere/playbooks/group_vars/all.yml) fixe donc, pour tous les jobs, quel que soit l'inventaire : `ansible_become_exe: sudo su -` pour `was` comme pour root, pas de mot de passe d'élévation, `ansible_remote_tmp: /tmp` (l'un des deux répertoires système qu'Ansible accepte dans ce cas) et `ansible_shell_allow_world_readable_temp: true` — le fichier du module est lisible le temps de son exécution et ne contient aucun secret. Un groupe commun au compte de connexion et à `was` est plus restreint : le mettre dans `ansible_common_remote_group` du même fichier, et Ansible utilise `chgrp` et `chmod g+rx`, autorisés sur AIX. **Quel que soit l'inventaire.** Ces réglages sont ceux de la collection, pas d'un inventaire : Ansible lit [`playbooks/group_vars/all.yml`](ansible_collections/wasevo/websphere/playbooks/group_vars/all.yml) pour chaque playbook de la collection. Ils ne vivaient que dans le groupe `was_servers` de l'inventaire AIX, donc un hôte hors de ce groupe — l'inventaire `inventories/was`, un inventaire AWX sans ce groupe — retombait sur le défaut d'Ansible, `sudo` vers root : les tâches WebSphere tournaient en root, ou étaient refusées par une règle `sudo su -`. Le `group_vars/all` des playbooks l'emporte sur le `group_vars/all` de l'inventaire mais pas sur ses groupes nommés : un site les surcharge donc toujours par groupe. [`was_servers.yml`](inventories/aix/group_vars/was_servers.yml) ne garde que ce qui est propre au site (le mot de passe d'élévation du vault s'il en faut un, IHS arrêté en root), et [`awx_web.yml`](inventories/aix/group_vars/awx_web.yml) remet le frontal web d'AWX en `sudo` simple vers root. La CI le vérifie à chaque push : [`ci/test-escalation.sh`](ci/test-escalation.sh) résout, avec `ansible-inventory --playbook-dir` et sans rien contacter, ce qu'un job utiliserait pour chaque hôte WAS des deux inventaires et pour le frontal web.
+
+**Le partage tel que le site l'organise.** Les médias sont `nfs-server:/export/was90`, monté sur `/tmp/wasinst` — `Imcl`, `WasND`, `Supplement`, `SdkJava8`, puis `Fixes/FP9.0.5.<n>/{WAS,SDK,IHSPLG}`. [`25_install_dirs.yml`](inventories/aix/group_vars/all/25_install_dirs.yml) pointe chaque rôle d'installation sur son répertoire, et le job de fix packs sur **un seul** niveau, `Fixes/FP9.0.5.28` (celui des fichiers réponse) : `Fixes/` contient tous les niveaux depuis 9.0.5.13, et `imcl updateAll` à qui on les donne tous installerait le plus haut.
 
 ### Les environnements de la DSI : une famille et une instance
 
-La DSI a quatre familles d'environnements — **DEV** (développement), **VAL** (validation), **PREPROD** et **PROD** — et chacune peut être déclinée par projet avec une instance sur deux chiffres : `DEV01`, `DEV02`, `VAL01`, `PREPROD01`… Elles sont déclarées comme **donnée du site** dans [`inventories/aix/group_vars/all/10_environment.yml`](inventories/aix/group_vars/all/10_environment.yml), jamais dans la collection :
+La DSI a cinq familles d'environnements — **TEST**, **DEV** (développement), **VAL** (validation), **PREPROD** et **PROD** — et chacune peut être déclinée par projet avec une instance sur deux chiffres : `DEV01`, `DEV02`, `VAL01`, `PREPROD01`… Elles sont déclarées comme **donnée du site** dans [`inventories/aix/group_vars/all/10_environment.yml`](inventories/aix/group_vars/all/10_environment.yml), jamais dans la collection :
 
 ```yaml
 was_environment_families:
+  TEST:    {tier: non_prod, long_name: Test}
   DEV:     {tier: non_prod, long_name: Developpement}
   VAL:     {tier: non_prod, long_name: Validation}
   PREPROD: {tier: non_prod, long_name: Preproduction}
@@ -2066,6 +2214,42 @@ was_environment_instance_pattern: "[0-9]{2}"
 ```
 
 Quand des familles sont déclarées, le rôle `model` n'accepte un code que s'il est une famille, seule ou suivie d'une instance (`DEV`, `DEV01`, `VAL02`, `PROD`), et refuse le reste (`XYZ01`, `DEV1`). **La famille décide du palier** : seul PROD est en production — un run PROD exige toujours `model_allow_production` ou l'approbation du workflow — et un `was_environment_tier` qui contredit la famille est refusé, pas corrigé. Le libellé suit (`Developpement 01`). Un inventaire sans familles garde le comportement ouvert : tout code utilisable, palier en entrée. Les codes font jusqu'à dix caractères (`PREPROD01` en fait neuf).
+
+### Les fichiers réponse imcl : des templates, une configuration par environnement
+
+Les jobs de fix pack **WAS AIX - 2. Fix packs: Installation Manager** et **WAS AIX - 4. Fix packs: WAS** lancent un seul playbook, [`lab_apply_fixpacks.yml`](ansible_collections/wasevo/websphere/playbooks/lab_apply_fixpacks.yml), avec un seul formulaire (`ci/awx/surveys/fixpack.json`, attaché par `apply-survey.sh`) :
+
+| Question | Variable | Défaut |
+|---|---|---|
+| Component | `fixpack_component` | `was-sdk` — un ou plusieurs de `was`, `sdk`, `was-sdk`, `ihs`, `plg`, `ihs-plg` |
+| WAS / IHS / PLG version | `fixpack_was_version`, `fixpack_ihs_version`, `fixpack_plg_version` | `9.0.5.28` |
+| SDK version | `fixpack_sdk_version` | `8.0.8.65` |
+| WAS home | `fixpack_was_home` | le `was_home` de l'inventaire — plusieurs, séparés par des virgules ; aucun dans le rôle |
+| IHS home / PLG home | `fixpack_ihs_home`, `fixpack_plg_home` | `ihs_home`, `plugin_home` de l'inventaire — aucun dans le rôle |
+
+**Posées sur le workflow AWX plutôt que sur le nœud**, ces variables sont des extra vars de tous les nœuds du workflow et l'emportent sur le formulaire — les nœuds 2 et 4 reçoivent alors les mêmes réponses. **Component est une sélection multiple** : un ou plusieurs de `was`, `sdk`, `was-sdk`, `ihs`, `plg`, `ihs-plg`, chaque produit mis à jour une fois, WAS avant son SDK, IHS avant le plugin. AWX envoie une sélection multiple sous forme de liste même avec une seule case cochée ; le rôle lit une liste, une valeur seule, ou des valeurs séparées par des virgules (`-e fixpack_component=was,ihs-plg`). Il n'acceptait qu'une chaîne et échouait sur *unhashable type: 'list'*. Une valeur hors de la liste — `im` par exemple : Installation Manager n'est pas mis à jour par ce formulaire — est refusée par son nom. La variable est `fixpack_component` ; `fixpack_components` (avec un s) était le catalogue interne du rôle, qu'une extra var de ce nom remplaçait (*'list object' has no attribute 'keys'*) : le catalogue s'appelle désormais `fixpack_component_catalog`, et `fixpack_components` est refusée.
+
+Pour chaque produit du composant, le job lit la version installée — `<home>/bin/versionInfo.sh`, dans le bloc dont l'`ID` est celui du produit (`ND`, `IHS`, `PLG`) : il liste aussi le SDK, en premier, et sa première ligne `Version` était lue comme celle de WAS — `<home>/<was_java_bin_subdir>/java -version` pour le SDK, le sous-dossier (`java/8.0/bin`) déclaré dans [`25_install_dirs.yml`](inventories/aix/group_vars/all/25_install_dirs.yml) de l'inventaire — et si elle diffère de celle demandée : il trouve le nom complet du package dans le dépôt du niveau (`imcl listAvailablePackages` sur `Fixes/FP<version>/WAS|IHSPLG`, `Fixes/FP*/SDK/<version>`), le profil Installation Manager du home dans `installed.xml` (ses entrées `<location id=… kind='product' path=…>`), génère un fichier réponse ([`fixpack.xml.j2`](ansible_collections/wasevo/websphere/roles/traditional/was_fixpack/templates/fixpack.xml.j2)) et lance `imcl input`. Aucun nom de cellule, de nœud ni de profil. Chaque tâche passe par `sudo su - was` (`site_was_user`), l'élévation de la collection ([`playbooks/group_vars/all.yml`](ansible_collections/wasevo/websphere/playbooks/group_vars/all.yml)) — jamais en root : imcl lancé en root échoue sur *The registry information does not exist or does not match*. Il n'arrête rien et refuse tant qu'un java ou un httpd d'un home à mettre à jour tourne. Un home sans le produit est laissé tel quel, donc le job 2, avant l'installation de WAS, ne change rien.
+
+Les jobs de fix pack du gestionnaire de déploiement, d'IHS et par lot de JVM (section 26) utilisent à la place les fichiers réponse par environnement ci-dessous.
+
+**Le retour arrière (come back) — défaire un fix pack.** Le job **WAS AIX - Fix pack: come back** ([`traditional_fixpack_rollback.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_rollback.yml), formulaire [`fixpack-rollback.json`](ci/awx/surveys/fixpack-rollback.json), déclaré par [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) ramène `was`, `sdk`, `was-sdk`, `ihs`, `plg` ou `ihs-plg` au niveau où ils étaient : le même rôle, `was_fixpack`, avec `fixpack_action: rollback`. Le formulaire demande le composant et le niveau à retrouver, seulement pour les produits choisis (les autres restent vides) ; les homes sont ceux de l'inventaire. Pour chaque produit, le job lit la version installée et, quand celle demandée est **plus ancienne**, trouve le nom complet de son package dans son dépôt sur le partage, génère un fichier réponse avec un `<rollback>` au lieu d'un `<install>` et lance `imcl input` : Installation Manager restaure les fichiers qu'il a gardés lors de la mise à jour, le dépôt servant s'il n'en a gardé aucun. Une version plus récente que celle installée est refusée (c'est le fix pack), et le job de fix pack refuse désormais une version plus ancienne en renvoyant vers le come back. Comme le fix pack, il n'arrête rien et refuse tant qu'un java ou un httpd d'un home à ramener tourne : arrêter d'abord les JVM, le node agent, le gestionnaire de déploiement ou IHS, les redémarrer ensuite. Les versions sont relues à la fin et doivent être celles demandées. Installation Manager lui-même n'est jamais ramené en arrière : un Installation Manager plus récent fait tourner les packages plus anciens.
+
+```sh
+ansible-playbook $E $COL/traditional_fixpack_rollback.yml -e fixpack_component=was-sdk     -e fixpack_was_version=9.0.5.27 -e fixpack_sdk_version=8.0.8.60
+```
+
+**Le dépôt est le garant de ce que chaque environnement exécute.** Trois endroits, un seul mécanisme :
+
+| Fichier | Contient |
+|---|---|
+| [`group_vars/all/36_imcl.yml`](inventories/aix/group_vars/all/36_imcl.yml) | ce qui ne change jamais : le catalogue des composants, les niveaux de fix pack (versions, répertoire du SDK), les identifiants et features des offres, les arborescences (`IMShared`, `AppServer`, `IHS9`, `Plugins9`), les réglages IHS communs à toutes les instances |
+| [`config/<env>.yml`](inventories/aix/config/) | ce qui diffère par environnement : son niveau, et par serveur l'identifiant de profil WAS et les instances IHS — `site: SITEA` suffit pour un serveur multi-sites, le reste est déduit |
+| [`templates/imcl/`](inventories/aix/templates/imcl/) | les fichiers réponse en templates Jinja : `was.xml.j2` (WAS, WASDMR), `ihsplg.xml.j2` (IHSPLG) |
+
+Le rôle générique [`env_config`](ansible_collections/wasevo/websphere/roles/env_config/defaults/main.yml) charge `config/<famille>.yml` d'après la réponse — `DEV01` lit `dev.yml` — et servira aux autres rôles. Le job rend ensuite un fichier par composant, en `was`, en 0600, lance `imcl input <fichier> -repositories <partage>/Fixes/<niveau>/{WAS|IHSPLG},<…>/SDK/<sdk>`, vérifie par `listInstalledPackages` que chaque offre est à son niveau, et supprime le fichier. Le Job type *Check* rend et affiche sans lancer imcl.
+
+Les quinze fichiers reconstruits depuis les serveurs ont servi une fois, à prouver que les templates rendent exactement ce que chaque serveur utilisait (les quinze correspondaient), puis ont été supprimés : le dépôt, et non plus le partage, est la source. Ils restent dans l'historique git.
 
 ### Le construire à la main
 
@@ -2077,11 +2261,11 @@ ansible-playbook -i inventories/aix $COL/binaries_mount.yml
 ansible-playbook -i inventories/aix $COL/binaries_mount_check.yml
 ansible-playbook $E $COL/forge_preflight.yml -e forge_preflight_hosts=was_install -e forge_preflight_check_dirs=false
 ansible-playbook $E $COL/lab_install_im.yml
-ansible-playbook $E $COL/lab_apply_fixpacks.yml
 ansible-playbook $E $COL/lab_install_was.yml
 ansible-playbook $E $COL/lab_install_ihs.yml
 ansible-playbook $E $COL/lab_install_plugin.yml
-ansible-playbook $E $COL/lab_apply_fixpacks.yml
+ansible-playbook $E $COL/lab_apply_fixpacks.yml -e fixpack_component=was-sdk
+ansible-playbook $E $COL/lab_apply_fixpacks.yml -e fixpack_component=ihs-plg
 ansible-playbook $E $COL/lab_create_profiles.yml -e profile_hosts=was_install -e was_topology=nd -e @admin.json
 ansible-playbook $E $COL/traditional_cluster.yml -e config_dmgr_hosts=dmgr -e @admin.json
 ansible-playbook $E $COL/traditional_cluster_members.yml -e config_dmgr_hosts=dmgr -e @admin.json
@@ -3047,14 +3231,16 @@ bash ci/awx/apply-templates.sh            # les templates de configuration 9-23,
 | 0a. Montage du partage des binaires | `binaries_mount.yml` | rôle `binaries_share` ; en premier, rien ne tourne sans lui |
 | 0. Point de montage des binaires | `binaries_mount_check.yml` | Arrête le workflow avant tout dépaquetage si le partage n'est pas là |
 | 1. Installation Manager | `lab_install_im.yml` | avec `prereqs_os` d'abord |
-| 2. Fix packs : Installation Manager | `lab_apply_fixpacks.yml` | monte IM au niveau dont WAS a besoin |
+| 2. Fix packs : Installation Manager | `lab_apply_fixpacks.yml` | le formulaire de fix pack ; avant l'installation de WAS il ne trouve rien et ne change rien |
 | 3. WAS | `lab_install_was.yml` | |
 | 3b. IHS | `lab_install_ihs.yml` | rôle `ihs_install` ; laissé tel quel s'il est déjà installé |
 | 3c. Plugin du serveur web | `lab_install_plugin.yml` | rôle `plugin_install` ; laissé tel quel s'il est déjà installé |
-| 4. Fix packs : WAS | `lab_apply_fixpacks.yml` | le même playbook, un second template ; corrige aussi IHS et le plugin |
+| 4. Fix packs : WAS | `lab_apply_fixpacks.yml` | le même playbook et formulaire : le composant, sa version, son home |
 | 5. Profils | `lab_create_profiles.yml` | gestionnaire de déploiement, puis nœud fédéré |
 | 6. Cluster · 7. Membres · 8. Démarrage | | `config_dmgr_hosts: dmgr` |
 | 9 – 24 | J2C, JDBC, bibliothèques partagées, SIBus, JMS, transactions, EJB, CDI, JPA, SSL, sécurité, policy sets, cache dynamique, logging, PMI, racine des logs (`traditional_log_root.yml`) | par `apply-templates.sh` |
+
+Hors de la chaîne, sur le même inventaire : **WAS AIX - Binaries share: unmount** (`binaries_unmount.yml`, rôle `binaries_unshare`), lancé seul — en nœud, il retirerait les médias à tous les nœuds suivants.
 
 Créés à la main dans AWX, une fois : la credential machine « ServeurAIX (ansible) » (la clé SSH du compte WAS) et une credential du type « WAS administrative user », que `apply-templates.sh` crée. Tant qu'elle n'existe pas, les templates qui en ont besoin la demandent au lancement.
 
@@ -3251,3 +3437,46 @@ Un survey AWX ne sait pas lister le contenu d'une cellule : ses choix sont figé
 
 Mise en place : lancer `apply-application-workflows.sh`, lancer une fois « Applications - portal » (le groupe `awx_web` : le serveur web placé devant AWX), inclure le `applications.nginx.conf` — ou `.httpd.conf` — rendu dans la configuration de ce serveur, le recharger, ouvrir `https://<awx>/wasevo/applications/`.
 
+## 26. Fix packs : le gestionnaire de déploiement, WAS par lot de JVM, IHS et plugin
+
+Trois chemins, dans cet ordre, chacun avec son arrêt et sa relance. Chacun applique le fichier réponse de l'environnement (section 16) pour son composant — et **le SDK Java l'accompagne** : chaque template porte `com.ibm.java.jdk.v8` à côté du produit, imcl met à jour les deux dans un seul `input`, et le job vérifie les deux niveaux ensuite.
+
+| # | Quoi | AWX | Enchaînement |
+|---|---|---|---|
+| 1 | **Le gestionnaire de déploiement** — en premier, seul | job *WAS AIX - Fix pack: deployment manager* ([`traditional_fixpack_dmgr.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_dmgr.yml)) | arrêt du dmgr → WASDMR (WAS ND + SDK) → démarrage |
+| 2 | **WAS sur les nœuds** — beaucoup de JVM | workflow *WAS AIX - Fix pack WAS by JVM batch* | arrêt 512 → 1024 → 1536 → 2048 → arrêt du node agent → WAS (WAS ND + SDK) → démarrage du node agent → démarrage 512 → … → 2048 |
+| 3 | **IHS et le plugin** | job *WAS AIX - Fix pack: IHS and plugin* ([`traditional_fixpack_ihs.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_ihs.yml), rôle [`ihs_fixpack`](ansible_collections/wasevo/websphere/roles/traditional/ihs_fixpack/defaults/main.yml)) | arrêt de chaque instance Apache → IHSPLG (IHS + plugin + SDK) → démarrage de chaque instance |
+
+Les trois demandent **Environment** et **Server** (`ci/awx/surveys/fixpack-target.json`) ; [`ci/awx/apply-fixpack.sh`](ci/awx/apply-fixpack.sh) les déclare. Quand un fix pack échoue, ce à quoi il s'appliquait reste arrêté : démarrer des binaires qu'une mise à jour ratée a laissés à moitié écrits n'est pas une décision qu'un playbook prend.
+
+### Les lots de JVM
+
+Un nœud porte de nombreuses JVM. Les arrêter ou les démarrer toutes à la fois, c'est une tempête mémoire et CPU ; une par une, c'est des heures. Elles sont donc arrêtées et démarrées **par lot** : un lot, ce sont toutes les JVM de serveurs d'applications dont le heap maximum tombe dans une tranche de taille, traitées en même temps.
+
+| Lot | JVM |
+|---|---|
+| `512` | `-Xmx` ≤ 512 Mo |
+| `1024` | ≤ 1024 Mo |
+| `1536` | ≤ 1536 Mo |
+| `2048` | ≤ 2048 Mo |
+| `ALL` | tous les serveurs d'applications du nœud, y compris au-delà de la dernière borne |
+| `NODEAGENT` | le node agent (`stopNode.sh` / `startNode.sh`) |
+| `DMGR` | le gestionnaire de déploiement (`stopManager.sh` / `startManager.sh`) |
+
+Les lots de taille sont **modifiables** dans [`group_vars/all/45_jvm_batches.yml`](inventories/aix/group_vars/all/45_jvm_batches.yml) — en ajouter un, déplacer une borne — avec les délais et une liste de JVM jamais touchées. Le heap d'une JVM, c'est `-Xmx` dans ses arguments JVM génériques, sinon sa *taille maximale de heap*, sinon 256 Mo.
+
+Le rôle [`jvm_batch`](ansible_collections/wasevo/websphere/roles/traditional/jvm_batch/defaults/main.yml) lit le nœud dans la configuration de chaque profil (`setupCmdLine.sh`, `serverindex.xml`, `server.xml`) — aucun nom n'est composé — et lance la commande d'arrêt de chaque processus du lot à la fois ; un processus encore vivant après `jvm_stop_timeout` (300 s) est **tué**, SIGTERM puis SIGKILL après `jvm_kill_grace` (30 s). Le démarrage lance la commande de démarrage de la même façon. Le tout en `was`, propriétaire des processus — un kill n'atteint rien d'autre.
+
+**WAS AIX - JVM stop by batch** et **WAS AIX - JVM start by batch** ([`traditional_jvm_stop.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_jvm_stop.yml), [`traditional_jvm_start.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_jvm_start.yml)) sont les nœuds du workflow, et se lancent seuls pour relancer ou redémarrer un lot.
+
+**Choisir le node agent — `jvm_node`.** Les deux job templates demandent aussi **Node agent** (`jvm_node`, [`jvm-batch.json`](ci/awx/surveys/jvm-batch.json)) : le nœud WAS dont les JVM sont arrêtées ou démarrées, tel que son profil le nomme (`WAS_NODE` dans `bin/setupCmdLine.sh`) — lu sur le serveur, jamais composé. `ALL`, la valeur par défaut, agit sur tous les nœuds du run. Avec un nœud nommé, un hôte qui ne le porte pas quitte le run sans rien faire, et un nom qu'aucun hôte ne porte est refusé avant de toucher quoi que ce soit, avec la liste des nœuds trouvés. `DMGR` l'ignore. La variable est faite pour les futurs workflows : une question de survey de workflow sur `jvm_node` atteint chaque nœud d'arrêt et de démarrage du workflow (`-e jvm_node=<nœud>` en ligne de commande). Le workflow de fix pack ne la demande pas : un fix pack WAS exige toutes les JVM de tous les nœuds arrêtées.
+
+**Démarrer un node agent avec ses JVM — `jvm_nodeagent_start_servers`.** Le template de démarrage demande aussi **Start the node's JVMs with the node agent** (`jvm_nodeagent_start_servers`, [`jvm-nodeagent-start.json`](ci/awx/surveys/jvm-nodeagent-start.json), `false` par défaut). Avec **JVM batch** `NODEAGENT` et `true`, une fois le node agent démarré, tous les serveurs d'applications de son nœud — celui demandé dans **Node agent**, ou tous les nœuds — sont démarrés aussi, **lot par lot** par taille croissante (512, 1024, 1536, 2048, puis ceux au-delà de la dernière borne), les JVM d'un lot en même temps, et le job échoue si l'une d'elles ne tourne pas à la fin ; `jvm_batch_exclude` est respecté. `false` : le node agent seul. Ignoré pour tout autre lot et par le template d'arrêt. La politique de surveillance de WAS (`nodeRestartState`) n'est pas modifiée : elle démarrerait toutes les JVM à la fois. [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh) fusionne cette question dans le formulaire de démarrage (formulaires joints par `+`) ; le workflow de fix pack la laisse à `false`, puisqu'il démarre lui-même les lots.
+
+**Purger le cache de classes partagé — `jvm_purge_class_cache`.** Le template de démarrage et le workflow *WAS AIX - Fix pack WAS by JVM batch* demandent **Purge the shared class cache before the start** (`jvm_purge_class_cache`, [`jvm-class-cache.json`](ci/awx/surveys/jvm-class-cache.json), `false` par défaut). Avec `true`, avant le démarrage, le rôle liste les caches avec le Java de l'installation (`<was_java_bin_dir>/java -Xshareclasses:listAllCaches` — `was_java_bin_dir`, `<was_home>/<was_java_bin_subdir>`, est déclarée dans [`25_install_dirs.yml`](inventories/aix/group_vars/all/25_install_dirs.yml) à côté de `was_home`), détruit chaque cache de `jvm_class_cache_names` présent dans la liste (`-Xshareclasses:name=<cache>,destroy`), liste à nouveau et échoue si l'un d'eux est encore là — les options utilitaires de Java ne démarrent jamais de VM, leur code retour ne prouve donc rien, la seconde liste si. Les noms sont ceux du site, dans [`45_jvm_batches.yml`](inventories/aix/group_vars/all/45_jvm_batches.yml) (`webspherev9_8.0_64_was`). **Jamais sur un cache utilisé** : si un processus WAS de la machine tourne — node agent, gestionnaire de déploiement, une JVM — la purge est sautée, les processus nommés, et le démarrage continue. Dans le workflow de fix pack, la réponse atteint chaque nœud de démarrage, et la purge a lieu au démarrage du node agent, quand tout est arrêté après le fix pack ; les démarrages de lots suivants trouvent le node agent lancé et la sautent. Ignoré par l'arrêt.
+
+### Les instances IHS
+
+Un profil IHS est une instance Apache. Les instances d'un serveur sont ses entrées IHSPLG dans `config/<env>.yml` — la liste d'où le fichier réponse est rendu : ce qui est arrêté est exactement ce qui est mis à jour. Chacune est arrêtée par `apachectl -k stop`, tuée au-delà de `ihs_stop_timeout` (ses workers, puis le parent), et démarrée par `apachectl -k start`. En **root** sur ce site (`ihs_control_become_as: root`, [`group_vars/was_servers.yml`](inventories/aix/group_vars/was_servers.yml)) : le processus Apache parent tourne en root et ses workers en `was`, seul root peut donc le signaler.
+
+Le job CI `jvm-batch` exécute les deux scripts contre des simulacres : découverte et lecture du heap, l'arrêt, le kill d'un processus qui l'ignore, le démarrage, le node agent, les instances Apache.

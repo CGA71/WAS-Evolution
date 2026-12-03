@@ -1,0 +1,412 @@
+---
+# Stop or start one batch of application server JVMs on this node.
+#
+#   1. read the node: every application server of every profile, its -Xmx,
+#      whether it runs - from the profile's own configuration (setupCmdLine,
+#      serverindex.xml, server.xml), so no name is composed or assumed;
+#   2. place each JVM in its batch (jvm_batches) and keep the one asked for,
+#      on the node agent asked for (jvm_node, ALL for every node);
+#   3. stop them all at once - the stop command, then a kill for any JVM
+#      still alive after jvm_stop_timeout - or start them all at once;
+#   4. refuse to call it done while a JVM of the batch is in the wrong state;
+#   4b. before a start, when asked and nothing of WAS runs on the machine: the
+#      shared class cache purged (jvm_purge_class_cache);
+#   5. the node agent started and jvm_nodeagent_start_servers true: its node's
+#      application servers, batch by batch.
+#
+# Everything as was: the JVMs are its processes, and a kill reaches nothing
+# else. was is reached through "sudo su - was", its module files in /tmp
+# (playbooks/group_vars/all.yml, for every inventory).
+# A check run reads and reports, and stops or starts nothing.
+
+- name: JVM batch - the request
+  ansible.builtin.assert:
+    that:
+      - jvm_batch_action in ['stop', 'start']
+      - (jvm_batch | string | upper) in ['ALL'] + (jvm_special_batches.keys() | list)
+        or (jvm_batch | string) in (jvm_batches | map(attribute='name') | map('string'))
+    fail_msg: >-
+      jvm_batch is "{{ jvm_batch }}": one of
+      {{ jvm_batches | map(attribute='name') | join(', ') }}, ALL, or
+      {{ jvm_special_batches.keys() | join(', ') }}.
+      jvm_batch_action is "{{ jvm_batch_action }}": stop or start - set by the
+      playbook.
+    quiet: true
+  tags: [always]
+
+# The script is the was account's tooling, not configuration: it is put in
+# place even in a check run, so the check can read the node. Its directory is
+# created here, so the role replays alone on a server no other role prepared.
+- name: JVM batch - the script's directory, on the server
+  ansible.builtin.file:
+    path: "{{ jvm_batch_script | dirname }}"
+    state: directory
+    mode: "0750"
+  become: true
+  check_mode: false
+
+- name: JVM batch - the batch script, on the server
+  ansible.builtin.copy:
+    src: jvm_batch.sh
+    dest: "{{ jvm_batch_script }}"
+    mode: "0700"
+  become: true
+  check_mode: false
+
+- name: JVM batch - read the node
+  ansible.builtin.command:
+    cmd: /bin/sh {{ jvm_batch_script }} discover
+  environment: "{{ _jvm_env }}"
+  register: _jvm_discover
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: JVM batch - place each JVM in its batch
+  ansible.builtin.set_fact:
+    _jvm_all: >-
+      {%- set out = [] -%}
+      {%- set bounds = jvm_batches | sort(attribute='max_xmx_mb') -%}
+      {%- for l in _jvm_discover.stdout_lines | select('search', '[|]') -%}
+      {%-   set f = l.split('|') -%}
+      {%-   set type = f[7] | default('APPLICATION_SERVER') -%}
+      {%-   set fit = bounds | selectattr('max_xmx_mb', '>=', f[4] | int) | list -%}
+      {%-   set special = jvm_special_batches | dict2items | selectattr('value', 'equalto', type) | list -%}
+      {%-   set batch = (special | first).key if special
+                        else ((fit | first).name | string if fit else 'ABOVE') -%}
+      {%-   set _ = out.append({'profile': f[0], 'cell': f[1], 'node': f[2], 'server': f[3],
+                                'xmx': f[4] | int, 'state': f[5], 'pid': f[6] | default(''),
+                                'type': type, 'batch': batch}) -%}
+      {%- endfor -%}{{ out }}
+
+# What runs on the machine, every profile read - before any filter by node:
+# the shared class cache is the whole installation's.
+- name: JVM batch - the WAS processes running on this machine
+  ansible.builtin.set_fact:
+    _jvm_host_running: "{{ _jvm_all | selectattr('state', 'equalto', 'running') | map(attribute='server') | list }}"
+
+# The node agent asked for (jvm_node): only its node's processes are kept. A
+# name no host of the run carries is a typo, refused before anything is
+# touched; a host that does not carry it has nothing to do and leaves the run.
+- name: JVM batch - the node agent asked for
+  ansible.builtin.set_fact:
+    _jvm_node: "{{ jvm_node | default('ALL', true) | string | trim }}"
+    _jvm_node_filter: >-
+      {{ (jvm_node | default('ALL', true) | string | trim | upper) != 'ALL'
+         and (jvm_batch | string | upper) != 'DMGR' }}
+
+- name: JVM batch - the node agent asked for is on a host of this run
+  ansible.builtin.assert:
+    that:
+      - _jvm_node in _nodes
+    fail_msg: >-
+      Node agent "{{ _jvm_node }}" is on no host of this run. Nodes found:
+      {{ _nodes | join(', ') or 'none' }}. ALL acts on every node.
+    quiet: true
+  vars:
+    _nodes: >-
+      {{ ansible_play_hosts | map('extract', hostvars) | map(attribute='_jvm_all', default=[])
+         | flatten | map(attribute='node') | unique | sort | list }}
+  run_once: true
+  when: _jvm_node_filter | bool
+
+- name: JVM batch - this host does not carry the node agent asked for
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} carries {{ _jvm_all | map(attribute='node') | unique | join(', ') or 'no node' }},
+      not {{ _jvm_node }}: nothing to do here.
+  when:
+    - _jvm_node_filter | bool
+    - _jvm_node not in (_jvm_all | map(attribute='node') | list)
+
+- name: JVM batch - leave the hosts that do not carry the node agent asked for
+  ansible.builtin.meta: end_host
+  when:
+    - _jvm_node_filter | bool
+    - _jvm_node not in (_jvm_all | map(attribute='node') | list)
+
+- name: JVM batch - only the processes of the node agent asked for
+  ansible.builtin.set_fact:
+    _jvm_all: "{{ _jvm_all | selectattr('node', 'equalto', _jvm_node) | list }}"
+  when: _jvm_node_filter | bool
+
+- name: JVM batch - the JVMs of this batch
+  ansible.builtin.set_fact:
+    _jvm_selected: >-
+      {{ (_jvm_all | selectattr('type', 'equalto', 'APPLICATION_SERVER')
+          if (jvm_batch | string | upper) == 'ALL'
+          else _jvm_all | selectattr('batch', 'equalto', jvm_batch | string | upper
+                                     if (jvm_batch | string | upper) in jvm_special_batches
+                                     else jvm_batch | string))
+         | rejectattr('server', 'in', jvm_batch_exclude) | list }}
+
+- name: JVM batch - the node, by batch
+  ansible.builtin.debug:
+    msg: >-
+      {{ _b }} : {{ _jvm_all | selectattr('batch', 'equalto', _b)
+                    | map(attribute='server') | join(', ') or '-' }}
+  loop: >-
+    {{ (jvm_batches | sort(attribute='max_xmx_mb') | map(attribute='name') | map('string') | list)
+       + ['ABOVE'] + (jvm_special_batches.keys() | list) }}
+  loop_control:
+    loop_var: _b
+    label: "{{ _b }}"
+
+- name: JVM batch - JVMs above the last batch are only reached by ALL
+  ansible.builtin.debug:
+    msg: >-
+      {{ _above | map(attribute='server') | join(', ') }}: -Xmx above
+      {{ jvm_batches | map(attribute='max_xmx_mb') | max }} MB, in no batch.
+      Add a batch to jvm_batches, or act on them with ALL.
+  vars:
+    _above: "{{ _jvm_all | selectattr('batch', 'equalto', 'ABOVE') | list }}"
+  when: _above | length > 0
+
+# The node agent's JVMs, started after it when asked: every application
+# server of the node(s) kept above (jvm_node), the excluded ones left alone.
+- name: JVM batch - the JVMs started with the node agent
+  ansible.builtin.set_fact:
+    _jvm_with_servers: >-
+      {{ jvm_nodeagent_start_servers | default(false) | bool
+         and jvm_batch_action == 'start'
+         and (jvm_batch | string | upper) == 'NODEAGENT' }}
+    _jvm_followers: >-
+      {{ _jvm_all | selectattr('type', 'equalto', 'APPLICATION_SERVER')
+         | rejectattr('server', 'in', jvm_batch_exclude) | list }}
+
+- name: JVM batch - plan
+  ansible.builtin.debug:
+    msg:
+      - "action  : {{ jvm_batch_action }} batch {{ jvm_batch }}"
+      - "node    : {{ _jvm_node if _jvm_node_filter | bool else 'every node of this host' }}"
+      - "JVMs    : {{ _jvm_selected | map(attribute='server') | join(', ') or 'none on this node' }}"
+      - "already : {{ _jvm_selected | selectattr('state', 'equalto', _done_state) | map(attribute='server') | join(', ') or '-' }}"
+      - "then    : {{ ('JVMs of the node, batch by batch: ' ~ (_jvm_followers | map(attribute='server') | join(', ') or 'none'))
+                      if _jvm_with_servers | bool else '-' }}"
+  vars:
+    _done_state: "{{ 'stopped' if jvm_batch_action == 'stop' else 'running' }}"
+
+# The node agent or the deployment manager, asked by name and not found:
+#   - stop: nothing of it runs on this host - the goal "it is down" is met,
+#     the job says so and succeeds;
+#   - start: there is nothing to start from - the job fails and says what it
+#     read.
+- name: JVM batch - not running on this host, nothing to stop - {{ jvm_batch | string | upper }}
+  ansible.builtin.debug:
+    msg: >-
+      {{ jvm_batch | string | upper }}: no such process running on
+      {{ inventory_hostname }} - already down.
+      Profiles read: {{ _jvm_all | map(attribute='profile') | unique | join(', ') or 'none' }}.
+  when:
+    - (jvm_batch | string | upper) in jvm_special_batches
+    - jvm_batch_action == 'stop'
+    - _jvm_selected | length == 0
+
+- name: JVM batch - the process asked for is on this host
+  ansible.builtin.assert:
+    that:
+      - _jvm_selected | length > 0
+    fail_msg: >-
+      {{ jvm_batch | string | upper }} asked, none found on {{ inventory_hostname }}.
+      Profiles read: {{ _jvm_all | map(attribute='profile') | unique | join(', ') or 'none' }}.
+      Processes found: {{ _jvm_all | map(attribute='server') | join(', ') or 'none' }}.
+      {{ _jvm_discover.stdout_lines | select('match', '^skip: ') | join('; ') }}
+      The deployment manager is reached through the dmgr group, the node agent
+      through nodeagents (jvm_hosts overrides both).
+    quiet: true
+  when:
+    - (jvm_batch | string | upper) in jvm_special_batches
+    - jvm_batch_action == 'start'
+
+# The shared class cache, purged before the start when asked: listed, each
+# cache of jvm_class_cache_names destroyed, listed again - and refused as done
+# while one is still there. Never while a WAS process runs on the machine: the
+# cache is in use, the purge is skipped and says by whom.
+# The Java utility options never start a VM: their return code says nothing,
+# the listing after the destroy is the proof.
+- name: JVM batch - shared class cache purge, the request
+  ansible.builtin.set_fact:
+    _jvm_purge: "{{ jvm_purge_class_cache | default(false) | bool and jvm_batch_action == 'start' }}"
+
+- name: JVM batch - shared class cache purge, what it needs
+  ansible.builtin.assert:
+    that:
+      - jvm_class_cache_names | length > 0
+      - jvm_class_cache_java is match('/')
+    fail_msg: >-
+      The purge of the shared class cache needs jvm_class_cache_names (the
+      caches, by name - group_vars/all/45_jvm_batches.yml) and the Java to
+      run, java in was_java_bin_dir (group_vars/all/25_install_dirs.yml):
+      "{{ jvm_class_cache_names | join(', ') }}", "{{ jvm_class_cache_java }}".
+    quiet: true
+  when: _jvm_purge | bool
+
+- name: JVM batch - shared class caches, before the purge
+  ansible.builtin.command:
+    argv: ["{{ jvm_class_cache_java }}", "-Xshareclasses:listAllCaches"]
+  register: _jvm_cache_before
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+  when: _jvm_purge | bool
+
+- name: JVM batch - shared class caches, before the purge, listed
+  ansible.builtin.debug:
+    msg: "{{ _jvm_cache_before.stdout_lines + _jvm_cache_before.stderr_lines }}"
+  when: _jvm_purge | bool
+
+- name: JVM batch - shared class cache in use, not purged
+  ansible.builtin.debug:
+    msg: >-
+      Purge skipped: {{ _jvm_host_running | join(', ') }} running on
+      {{ inventory_hostname }} - a cache in use is not destroyed. Stop every
+      WAS process of the machine, the node agent and the deployment manager
+      included, then start with the purge.
+  when:
+    - _jvm_purge | bool
+    - _jvm_host_running | length > 0
+
+- name: JVM batch - shared class cache destroyed
+  ansible.builtin.command:
+    argv: ["{{ jvm_class_cache_java }}", "-Xshareclasses:name={{ _cache }},destroy"]
+  register: _jvm_cache_destroy
+  changed_when: true
+  failed_when: false
+  become: true
+  loop: "{{ jvm_class_cache_names }}"
+  loop_control:
+    loop_var: _cache
+  when:
+    - _jvm_purge | bool
+    - _jvm_host_running | length == 0
+    - (_jvm_cache_before.stdout_lines + _jvm_cache_before.stderr_lines)
+      | select('search', '(^|\s)' ~ (_cache | regex_escape) ~ '(\s|$)') | list | length > 0
+
+- name: JVM batch - shared class caches, after the purge
+  ansible.builtin.command:
+    argv: ["{{ jvm_class_cache_java }}", "-Xshareclasses:listAllCaches"]
+  register: _jvm_cache_after
+  changed_when: false
+  failed_when: false
+  check_mode: false
+  become: true
+  when:
+    - _jvm_purge | bool
+    - _jvm_host_running | length == 0
+
+- name: JVM batch - the shared class cache must be gone
+  ansible.builtin.assert:
+    that:
+      - _left | length == 0
+    fail_msg: >-
+      Still listed after the destroy: {{ _left | join(', ') }}.
+      {{ _jvm_cache_destroy.results | default([]) | map(attribute='stdout_lines', default=[]) | flatten | join(' ') }}
+      {{ _jvm_cache_destroy.results | default([]) | map(attribute='stderr_lines', default=[]) | flatten | join(' ') }}
+    success_msg: >-
+      {{ 'would purge' if ansible_check_mode else 'purged' }}:
+      {{ jvm_class_cache_names | join(', ') }}
+  vars:
+    _lines: "{{ _jvm_cache_after.stdout_lines + _jvm_cache_after.stderr_lines }}"
+    _left: >-
+      {{ [] if ansible_check_mode else
+         jvm_class_cache_names | select('in', _lines | map('regex_findall', '\S+') | flatten) | list }}
+  when:
+    - _jvm_purge | bool
+    - _jvm_host_running | length == 0
+
+- name: JVM batch - {{ jvm_batch_action }}
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', jvm_batch_script, jvm_batch_action]
+              + (_jvm_selected | map(attribute='profile') | zip(_jvm_selected | map(attribute='server'))
+                 | map('join', ':') | list) }}"
+  environment: "{{ _jvm_env | combine(_jvm_cred) }}"
+  register: _jvm_run
+  become: true
+  # The whole batch at once: the longest stop is the timeout plus the kill
+  # grace, the longest start the start timeout - plus a margin.
+  async: "{{ ([jvm_stop_timeout | int + jvm_kill_grace | int, jvm_start_timeout | int] | max) + 300 }}"
+  poll: 15
+  changed_when: >-
+    _jvm_run.stdout_lines | default([])
+    | select('search', '[|](stopped|killed|started)([|]|$)') | list | length > 0
+  when:
+    - _jvm_selected | length > 0
+    - not ansible_check_mode
+  vars:
+    _jvm_cred: >-
+      {{ {'WAS_STOP_USER': was_admin_user, 'WAS_STOP_PASSWORD': was_admin_password}
+         if (jvm_batch_action == 'stop' and jvm_stop_with_credentials | bool
+             and was_admin_user | default('') | length > 0)
+         else {} }}
+
+- name: JVM batch - result
+  ansible.builtin.debug:
+    msg: "{{ _jvm_run.stdout_lines | default([]) }}"
+  when: _jvm_run.stdout_lines is defined
+
+- name: JVM batch - every JVM of the batch must be {{ 'stopped' if jvm_batch_action == 'stop' else 'running' }}
+  ansible.builtin.assert:
+    that:
+      - _bad | length == 0
+    fail_msg: >-
+      {{ _bad | join('; ') }}. Each server's log is in its LOG_ROOT
+      directory ({{ was_log_root | default('<profile>/logs', true) }}/<server>/).
+    success_msg: >-
+      batch {{ jvm_batch }}: {{ _jvm_run.stdout_lines | default([]) | length }}
+      JVM(s) {{ 'stopped' if jvm_batch_action == 'stop' else 'running' }}
+  vars:
+    _bad: "{{ _jvm_run.stdout_lines | default([]) | select('search', '[|](STILL-RUNNING|FAILED)[|]') | list }}"
+  when: _jvm_run.stdout_lines is defined
+
+# The node agent is up: its JVMs, batch by batch in increasing size - the
+# JVMs of a batch all at once, as the batch jobs do - the ones above the last
+# bound last. A batch with no JVM on this host is skipped.
+- name: JVM batch - the node agent's JVMs, batch by batch
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', jvm_batch_script, 'start']
+              + (_members | map(attribute='profile') | zip(_members | map(attribute='server'))
+                 | map('join', ':') | list) }}"
+  environment: "{{ _jvm_env }}"
+  register: _jvm_follow_run
+  become: true
+  async: "{{ jvm_start_timeout | int + 300 }}"
+  poll: 15
+  changed_when: >-
+    _jvm_follow_run.stdout_lines | default([])
+    | select('search', '[|]started([|]|$)') | list | length > 0
+  loop: >-
+    {{ (jvm_batches | sort(attribute='max_xmx_mb') | map(attribute='name') | map('string') | list)
+       + ['ABOVE'] }}
+  loop_control:
+    loop_var: _b
+    label: "{{ _b }}"
+  vars:
+    _members: "{{ _jvm_followers | selectattr('batch', 'equalto', _b) | list }}"
+  when:
+    - _jvm_with_servers | bool
+    - _members | length > 0
+    - not ansible_check_mode
+
+- name: JVM batch - the node agent's JVMs, result
+  ansible.builtin.debug:
+    msg: "{{ _jvm_follow_run.results | default([]) | map(attribute='stdout_lines', default=[]) | flatten }}"
+  when:
+    - _jvm_with_servers | bool
+    - not ansible_check_mode
+
+- name: JVM batch - every JVM of the node agent must be running
+  ansible.builtin.assert:
+    that:
+      - _bad | length == 0
+    fail_msg: >-
+      {{ _bad | join('; ') }}. Each server's log is in its LOG_ROOT
+      directory ({{ was_log_root | default('<profile>/logs', true) }}/<server>/).
+    success_msg: >-
+      node agent started with {{ _lines | length }} JVM(s) running
+  vars:
+    _lines: "{{ _jvm_follow_run.results | default([]) | map(attribute='stdout_lines', default=[]) | flatten }}"
+    _bad: "{{ _lines | select('search', '[|](STILL-RUNNING|FAILED)[|]') | list }}"
+  when:
+    - _jvm_with_servers | bool
+    - not ansible_check_mode

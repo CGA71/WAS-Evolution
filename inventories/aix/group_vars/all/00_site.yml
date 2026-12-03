@@ -13,9 +13,11 @@
 #   binaries_mount_check.yml  then VERIFIES it: mounted, of this type,
 #                             readable, carrying the media.
 #
-# TO BE REPLACED with the site's export, as <server>:<export>. This is what
-# binaries_mount.yml mounts.
-site_binaries_repository: "nfsserver:/export/binaries"
+# The site's export, as <server>:<export>: the NIM server's WAS 9 media. By
+# hand, the same mount reads, as root:
+#   mount nfs-server:/export/was90 /tmp/wasinst
+# This is what binaries_mount.yml mounts, on was_install_binaries_base_dir.
+site_binaries_repository: "nfs-server:/export/was90"
 # nfs to mount it; jfs2 (a local filesystem) or none: nothing to mount.
 site_binaries_repository_type: nfs
 
@@ -23,15 +25,19 @@ site_binaries_repository_type: nfs
 # roles/binaries_share/defaults/main.yml, e.g.
 #   binaries_share_options: "ro,bg,soft,intr,vers=3"
 
-# The AIX account that owns the installation and runs the processes, and the
-# one Ansible connects as. It needs sudo (AIX Toolbox) for the tasks that
-# become root - Installation Manager's administrator install, the directory
-# layout, the user limits.
+# The AIX account that owns the installation and runs the processes, as read
+# on the site's servers (ls -l /usr/IBM):
 #
-# The group is the one /usr/IBM/IHS9, Plugins9 and WebSphere9 belong to on the
-# server. The account is the one that owns them: check with
-#   ls -ld /usr/IBM/WebSphere9 /usr/IBM/IHS9
+#   drwxr-xr-x  root system  /usr/IBM/IHS9
+#   drwxr-xr-x  was  was     /usr/IBM/WebSphere     the home of was
+#   drwxr-xr-x  was  was     /usr/IBM/WebSphere9    AppServer, Imcl, certificats
+#
 # prereqs_os gives the directories of 20_paths.yml to this account and group.
-site_was_user: wasadmin
+site_was_user: was
 site_was_group: was
+
+# Every action that builds, configures or changes WebSphere runs AS THIS
+# ACCOUNT - not as root, and not as the account Ansible connects with
+# (50_connection.yml) - reached through "sudo su - was", which asks no
+# password (group_vars/was_servers.yml). was's own password is not needed.
 site_jython_dirname: jython-ansible

@@ -163,9 +163,23 @@ fi
 # ---------------------------------------------------------------------------
 say "Apply"
 
+# A job template whose form is its own, not the build's. The two fix pack
+# jobs - one playbook, lab_apply_fixpacks.yml - ask the component, the
+# version of each product and the homes (surveys/fixpack.json), nothing about
+# the cell. In the build workflow they run with the form's defaults: job 2,
+# before WAS is installed, finds nothing in the homes and changes nothing;
+# job 4 updates what jobs 3 to 3c installed.
+own_spec() {
+    case "$1" in
+        "WAS AIX - 2. Fix packs: Installation Manager"|"WAS AIX - 4. Fix packs: WAS")
+            echo "$HERE/surveys/fixpack.json" ;;
+        *) echo "$SPEC" ;;
+    esac
+}
+
 attach() {
-    local path="$1" label="$2"
-    api POST "/$path/survey_spec/" --data-binary "@$SPEC" >/dev/null \
+    local path="$1" label="$2" spec="${3:-$SPEC}"
+    api POST "/$path/survey_spec/" --data-binary "@$spec" >/dev/null \
         || die "could not post the survey to $label"
     api PATCH "/$path/" -d '{"survey_enabled": true}' >/dev/null \
         || die "could not enable the survey on $label"
@@ -187,7 +201,7 @@ ask_job_type() {
 attach "workflow_job_templates/$WF_ID" "workflow \"$WORKFLOW\""
 for i in $JT_IDS; do
     nm="$(api GET "/job_templates/$i/" | jqp 'import sys,json;print(json.load(sys.stdin)["name"])')"
-    attach "job_templates/$i" "$nm"
+    attach "job_templates/$i" "$nm" "$(own_spec "$nm")"
     ask_job_type "$i" "$nm"
 done
 

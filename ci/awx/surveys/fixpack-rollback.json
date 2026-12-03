@@ -1,0 +1,61 @@
+{
+  "name": "WAS AIX fix pack come back",
+  "description": "Which product to bring back to an older level, in the inventory's homes. The version installed is read; when the one asked is older, Installation Manager rolls the product back to it (imcl, <rollback>), as was.",
+  "spec": [
+    {
+      "question_name": "Component",
+      "question_description": "One or several to bring back. was: WAS ND. sdk: the Java SDK of the WAS home. was-sdk: both. ihs: IBM HTTP Server. plg: the web server plugin. ihs-plg: both.",
+      "variable": "fixpack_component",
+      "type": "multiselect",
+      "required": true,
+      "min": 0,
+      "max": 1024,
+      "default": "",
+      "choices": "was\nsdk\nwas-sdk\nihs\nplg\nihs-plg"
+    },
+    {
+      "question_name": "WAS version",
+      "question_description": "The WAS ND level to come back to, older than the one installed - four numbers. Left empty when the component does not include it.",
+      "variable": "fixpack_was_version",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 16,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "IHS version",
+      "question_description": "The IBM HTTP Server level to come back to, older than the one installed - four numbers. Left empty when the component does not include it.",
+      "variable": "fixpack_ihs_version",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 16,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "PLG version",
+      "question_description": "The web server plugin level to come back to, older than the one installed - four numbers. Left empty when the component does not include it.",
+      "variable": "fixpack_plg_version",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 16,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "SDK version",
+      "question_description": "The Java SDK 8 level to come back to, older than the one installed - four numbers. Left empty when the component does not include it.",
+      "variable": "fixpack_sdk_version",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 16,
+      "default": "",
+      "choices": ""
+    }
+  ]
+}

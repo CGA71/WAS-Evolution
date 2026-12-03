@@ -1,15 +1,20 @@
 ---
 # Mount the IBM media share. See defaults/main.yml for what, where and why.
 #
+# Two accounts, never root over SSH:
+#
+#   - the CONNECTING account (the AWX Machine credential) reads: the system,
+#     whether the mount point exists, what is mounted on it. No escalation -
+#     `become: false` even when the job template ticks Privilege Escalation.
+#   - ROOT, reached from it through `sudo su -` (playbooks/group_vars/all.yml,
+#     wasevo_become_as: root), does only what needs root: create the mount
+#     point when it is missing, write the /etc/filesystems stanza, mount.
+#
 # Idempotent: a share already mounted from the declared export changes
-# nothing. A mount point already carrying SOMETHING ELSE is refused, never
-# unmounted - that is somebody's filesystem.
-
-- name: Gather what the mount needs
-  ansible.builtin.setup:
-    gather_subset: ["!all", "!min", "distribution"]
-  check_mode: false
-  tags: [share, always]
+# nothing. A mount point that does not exist is created; one that exists is
+# left as it is (no chmod: once mounted it is the root of the export). A
+# mount point carrying SOMETHING ELSE, or a path that is a file, is refused,
+# never unmounted nor removed - that is somebody's.
 
 - name: Read the declaration
   ansible.builtin.set_fact:
@@ -48,25 +53,65 @@
         success_msg: >-
           {{ binaries_share_host }}:{{ binaries_share_export }} on {{ binaries_share_point }}
 
-    - name: The mount point must exist
+    # One shell pass as the connecting account, the way
+    # binaries_mount_check.yml reads the server: no fact gathering, no root.
+    - name: Read the server and the mount point
+      ansible.builtin.shell:
+        cmd: |
+          p="{{ binaries_share_point }}"
+          echo "os=$(uname -s)"
+          echo "user=$(id -un)"
+          if [ -d "$p" ]; then echo "point=directory"
+          elif [ -e "$p" ]; then echo "point=other"
+          else echo "point=missing"; fi
+      register: binaries_share_read
+      become: false
+      changed_when: false
+      check_mode: false
+
+    - name: What was read
+      ansible.builtin.set_fact:
+        binaries_share_os: "{{ binaries_share_read.stdout | regex_search('^os=(.*)$', '\\1', multiline=True) | first }}"
+        binaries_share_point_state: "{{ binaries_share_read.stdout | regex_search('^point=(.*)$', '\\1', multiline=True) | first }}"
+        binaries_share_connected_as: "{{ binaries_share_read.stdout | regex_search('^user=(.*)$', '\\1', multiline=True) | first }}"
+
+    - name: Refuse a mount point that is not a directory
+      ansible.builtin.assert:
+        that:
+          - binaries_share_point_state != 'other'
+        fail_msg: >-
+          {{ binaries_share_point }} exists on {{ inventory_hostname }} and is not
+          a directory. It is left as it is: remove or rename it, or point
+          was_install_binaries_base_dir somewhere else.
+        success_msg: >-
+          connected as {{ binaries_share_connected_as }};
+          {{ binaries_share_point }}
+          {{ 'exists' if binaries_share_point_state == 'directory' else 'is missing - created below, as root' }}
+
+    - name: Create the mount point, only when it is missing
       ansible.builtin.file:
         path: "{{ binaries_share_point }}"
         state: directory
         mode: "{{ binaries_share_mount_point_mode }}"
       become: true
+      # Root, through sudo su -: this task changes the system, not WebSphere.
+      vars:
+        wasevo_become_as: root
+      when: binaries_share_point_state == 'missing'
 
     - name: AIX
       ansible.builtin.include_tasks: aix.yml
-      when: ansible_facts.os_family == 'AIX'
+      when: binaries_share_os == 'AIX'
 
     - name: Linux
       ansible.builtin.include_tasks: linux.yml
-      when: ansible_facts.os_family != 'AIX'
+      when: binaries_share_os != 'AIX'
 
     - name: Readable by the account the jobs run as
       ansible.builtin.command:
         cmd: ls "{{ binaries_share_point }}"
       register: binaries_share_ls
+      become: false
       changed_when: false
       failed_when: false
       check_mode: false
@@ -76,7 +121,7 @@
         that:
           - binaries_share_ls.rc == 0
         fail_msg: >-
-          {{ binaries_share_point }} is mounted but {{ ansible_user | default('the connecting account') }}
+          {{ binaries_share_point }} is mounted but {{ binaries_share_connected_as }}
           cannot list it: {{ binaries_share_ls.stderr | default('') }}. On NFS
           this is the export's permissions or root squashing, or the uid of the
           account differing between the NFS server and this host.

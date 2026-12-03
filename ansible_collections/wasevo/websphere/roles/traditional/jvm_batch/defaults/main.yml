@@ -1,0 +1,109 @@
+---
+# Stop or start JVMs by batch - a batch is every application server JVM whose
+# maximum heap (-Xmx) falls in a size range.
+#
+# WHY BATCHES. A node carries many JVMs. Stopping or starting them all at once
+# is a memory and CPU storm; one at a time takes hours. A batch is stopped, or
+# started, in parallel; batches follow one another, each one an AWX job, so a
+# batch can be replayed alone.
+
+# The batches, in increasing size. A JVM belongs to the FIRST batch whose
+# max_xmx_mb is at least its -Xmx: with the defaults, 700 MB goes to "1024".
+# Modifiable - in the inventory (group_vars/all/45_jvm_batches.yml) - without
+# touching this role: add a batch, change a bound, rename one.
+jvm_batches:
+  - {name: "512", max_xmx_mb: 512}
+  - {name: "1024", max_xmx_mb: 1024}
+  - {name: "1536", max_xmx_mb: 1536}
+  - {name: "2048", max_xmx_mb: 2048}
+
+# Two batches that are not sizes: the node agent of the node, and the
+# deployment manager. They are stopped after the application servers and
+# started before them, with their own commands (stopNode.sh, stopManager.sh).
+# Never in a size batch, never in ALL.
+jvm_special_batches:
+  NODEAGENT: NODE_AGENT
+  DMGR: DEPLOYMENT_MANAGER
+
+# The batch this run acts on: one of the names above, ALL - every application
+# server of the node, the ones above the last bound included - NODEAGENT or
+# DMGR. Asked by the form.
+jvm_batch: ""
+
+# The node agent whose JVMs this run acts on: the WAS node name, as its
+# profile gives it (WAS_NODE in bin/setupCmdLine.sh) - read on the server, never
+# composed. ALL: every node the play reaches. Asked by the form ("Node agent",
+# ci/awx/surveys/jvm-batch.json), and meant to be asked the same way by any
+# workflow that stops or starts JVMs: a workflow survey question on jvm_node
+# reaches every stop and start node. A name no host of the run carries is
+# refused, with the nodes found. Not used for DMGR - the cell has one.
+jvm_node: ALL
+
+# Start the node agent's JVMs with it. When the node agent is started
+# (jvm_batch NODEAGENT, traditional_jvm_start.yml) and this is true, every
+# application server of its node is then started too - batch by batch, in
+# increasing size, the JVMs of a batch all at once, the ones above the last
+# bound last - so a node comes back whole from one job. false: the node agent
+# alone, the JVMs left to the batch jobs (the fix pack workflow starts them
+# itself, batch by batch). Asked by the start form ("Start the node's JVMs
+# with the node agent", ci/awx/surveys/jvm-nodeagent-start.json); ignored for
+# any other batch and by the stop. WAS's own monitoring policy
+# (nodeRestartState) is not touched: it would start every JVM at once.
+jvm_nodeagent_start_servers: false
+
+# Purge the shared class cache before the start - asked by the start form and
+# by the fix pack workflow ("Purge the shared class cache before the start",
+# ci/awx/surveys/jvm-class-cache.json). Each cache of jvm_class_cache_names is
+# destroyed with the Java of the installation, the caches listed before and
+# after. Only when NO WAS process of the machine runs - a cache in use is never
+# destroyed: the purge is then skipped, the processes named, and the start
+# goes on. Ignored by the stop.
+jvm_purge_class_cache: false
+
+# The caches purged, by name, as "java -Xshareclasses:listAllCaches" shows
+# them. The site's, in the inventory (group_vars/all/45_jvm_batches.yml): the
+# name depends on how the JVMs' -Xshareclasses was configured.
+jvm_class_cache_names: []
+
+# The Java that destroys them: the installation's own, the one the JVMs run -
+# java in was_java_bin_dir, the inventory's (group_vars/all/25_install_dirs.yml).
+# No path here: without was_java_bin_dir the purge is refused, nothing else.
+jvm_class_cache_java: >-
+  {{ (was_java_bin_dir ~ '/java') if was_java_bin_dir | default('', true) | length > 0 else '' }}
+
+# stop or start - set by the playbook (traditional_jvm_stop.yml,
+# traditional_jvm_start.yml), not by the form.
+jvm_batch_action: ""
+
+# A JVM whose configuration declares no maximum heap runs with WAS's default;
+# it is counted at this size to choose its batch.
+jvm_xmx_unset_mb: 256
+
+# Seconds stopServer.sh gets before the JVM is killed (SIGTERM), then seconds
+# between SIGTERM and SIGKILL.
+jvm_stop_timeout: 300
+jvm_kill_grace: 30
+
+# Seconds startServer.sh waits for each JVM to be open for e-business.
+jvm_start_timeout: 600
+
+# JVMs never touched by this role, whatever their batch - by server name.
+jvm_batch_exclude: []
+
+# Where the profiles are: every profile below is read, its node and its
+# application servers found in its own configuration - no name is composed.
+jvm_profiles_dir: "{{ was_profiles_base_dir }}"
+
+# stopServer.sh with administrative security on needs credentials, unless the
+# profile's soap.client.props holds them. When was_admin_user is defined (the
+# AWX "WAS administrative user" credential), they are passed - and are then
+# visible in the process list of the server for the seconds the stop command
+# runs. Set false to rely on soap.client.props only.
+jvm_stop_with_credentials: true
+
+# Where the batch script is put on the server, the was account's.
+jvm_batch_script: "{{ was_data_base_dir }}/jvm_batch.sh"
+
+# The account every task runs as - the WAS account, through "sudo su -", the
+# module files in /tmp - is the collection's, for every playbook and every
+# inventory: playbooks/group_vars/all.yml.

@@ -24,8 +24,9 @@
 #
 # CI/CD variables (Settings > CI/CD > Variables), none of them in this file:
 #
-#   AIX_SSH_PRIVATE_KEY   File. The private key of the WAS account on
-#                         ServeurAIX (site_was_user in inventories/aix).
+#   AIX_SSH_USER          The account the jobs connect with - the one the AWX
+#                         Machine credential names. Not the owner of WebSphere.
+#   AIX_SSH_PRIVATE_KEY   File. The private key of that account on ServeurAIX.
 #   AIX_SSH_KNOWN_HOSTS   File or variable. ServeurAIX's host key line(s), as
 #                         ssh-keyscan prints them. Without it the key is taken
 #                         on first use, and the job says so.
@@ -45,9 +46,15 @@
 # changes ServeurAIX. AWX runs a tag, set by ci/awx/promote.sh.
 
 stages:
+  - image
   - validation
   - build
   - deploy
+
+default:
+  tags:
+    - itcloud
+
 
 variables:
   ANSIBLE_FORCE_COLOR: "1"
@@ -57,33 +64,87 @@ variables:
   # here. The two that matter are therefore passed as environment variables.
   # The repository root is the collections path because it is the directory
   # that CONTAINS ansible_collections/, which is what Ansible looks for.
-  ANSIBLE_COLLECTIONS_PATH: "$CI_PROJECT_DIR"
+  # The collections the roles call (ansible.posix, community.general) are not
+  # installed by the jobs: they come in the CI image, under
+  # /usr/share/ansible/collections - after the checkout, so ours comes first.
+  ANSIBLE_COLLECTIONS_PATH: "$CI_PROJECT_DIR:/usr/share/ansible/collections"
   ANSIBLE_ROLES_PATH: "$CI_PROJECT_DIR/ansible_collections/wasevo/websphere/roles"
   AIX_INVENTORY: inventories/aix
   # Only for ssh-keyscan when AIX_SSH_KNOWN_HOSTS is absent; Ansible reads the
   # host from the inventory.
-  AIX_HOST: ServeurAIX
+  AIX_HOST: test-was-01
+  # The image every Python job runs in: ansible-core, ansible-lint, yamllint,
+  # PyYAML, git, ssh and the collections, built from ci/image/Dockerfile by
+  # the ci-image job. No other job connects to pypi.org, galaxy.ansible.com or
+  # the Debian mirrors. Bump the tag when the Dockerfile or
+  # collections/requirements.yml changes. To run from another image (an
+  # internal registry, AWX's Execution Environment with ansible-lint and
+  # yamllint added), set CI_IMAGE in Settings > CI/CD > Variables.
+  CI_IMAGE_TAG: "1"
+  CI_IMAGE: "$CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG"
+  # Passed to ansible-galaxy inside the image build: the network here goes
+  # through a TLS-intercepting proxy.
+  CI_IMAGE_GALAXY_OPTS: "--ignore-certs"
+
+# ---------------------------------------------------------------------------
+# The CI image. The one job that reaches the outside, and only when what the
+# image holds changes - or on demand, BUILD_CI_IMAGE=1 at "Run pipeline".
+# kaniko builds without a privileged runner or a Docker daemon. Needs the
+# project's Container Registry (Settings > General > Visibility).
+# Behind the proxy, kaniko may refuse a certificate: CI_IMAGE_KANIKO_OPTS
+# takes --skip-tls-verify-pull or --registry-certificate.
+# ---------------------------------------------------------------------------
+
+ci-image:
+  stage: image
+  image:
+    name: gcr.io/kaniko-project/executor:v1.23.2-debug
+    entrypoint: [""]
+  rules:
+    - if: $BUILD_CI_IMAGE
+    - changes:
+        - ci/image/Dockerfile
+        - collections/requirements.yml
+  script:
+    - |
+      mkdir -p /kaniko/.docker
+      printf '{"auths":{"%s":{"username":"%s","password":"%s"}}}' \
+        "$CI_REGISTRY" "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" > /kaniko/.docker/config.json
+    - >-
+      /kaniko/executor
+      --context "$CI_PROJECT_DIR"
+      --dockerfile "$CI_PROJECT_DIR/ci/image/Dockerfile"
+      --build-arg "GALAXY_OPTS=${CI_IMAGE_GALAXY_OPTS:-}"
+      --destination "$CI_IMAGE"
+      ${CI_IMAGE_KANIKO_OPTS:-}
+
 
 # ---------------------------------------------------------------------------
 # Static checks. No server, no credentials.
 # ---------------------------------------------------------------------------
 
 .static:
-  image: python:3.12-slim
-  before_script:
-    - pip install --quiet --no-cache-dir ansible-core ansible-lint yamllint
+  # Ansible, the linters and the collections the roles call
+  # (community.general.pam_limits, ansible.posix...) are in the image:
+  # nothing is installed here.
+  image: $CI_IMAGE
 
 yamllint:
   extends: .static
   stage: validation
   script:
-    - yamllint -s .
+    - ansible --version
+    - ansible-galaxy collection list
+    - ansible-doc community.general.pam_limits
+    - yamllint .
 
 ansible-lint:
   extends: .static
   stage: validation
   script:
-    - ansible-lint $COLLECTION
+    # --offline: ansible-lint would otherwise install requirements.yml from
+    # galaxy.ansible.com itself; the image already holds it.
+    - ansible-lint --offline $COLLECTION
   # Advisory while the later-wave roles are still stubs.
   allow_failure: true
 
@@ -131,7 +192,12 @@ syntax:
     - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/family_3_enterprise.yml -e was_environment=SYNTAX
     # The AIX server: the mount check and the install chain.
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/binaries_mount.yml
+    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/binaries_unmount.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/binaries_mount_check.yml
+    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_jvm_stop.yml
+    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_jvm_start.yml
+    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_fixpack_dmgr.yml
+    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_fixpack_ihs.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_install_im.yml -e was_environment=SYNTAX
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_apply_fixpacks.yml -e was_environment=SYNTAX
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_install_was.yml -e was_environment=SYNTAX
@@ -166,6 +232,16 @@ syntax:
 # Production is tested through was_environment_tier, not through a code,
 # because no code is production in this collection's eyes - the tier is
 # declared alongside the environment.
+# The JVM batch script against a fake WAS profile - discovery and -Xmx
+# reading, the stop command, the kill of a JVM that ignores it, the start, the
+# node agent - and the IHS control script against fake Apache instances.
+jvm-batch:
+  extends: .static
+  stage: validation
+  script:
+    - sh ci/test-jvm-batch.sh
+    - sh ci/test-ihs-control.sh
+
 model-matrix:
   extends: .static
   stage: validation
@@ -291,14 +367,12 @@ pilot-render:
 # The driver, the handler and the fake cell, with no server and no Ansible.
 # Fast, and it catches most regressions before anything is deployed.
 stub-unit:
-  image: python:3.12-slim
+  image: $CI_IMAGE
   stage: validation
   # PyYAML and nothing else: the check that renders the shared model for WAS
   # traditional reads model/example/common.yml, and the driver, the handlers
   # and the fake cell need only the standard library. Still no Ansible here -
   # this gate stays the cheapest one.
-  before_script:
-    - pip install --quiet --no-cache-dir pyyaml
   script:
     - bash ci/run-stub-tests.sh
 
@@ -317,7 +391,7 @@ portal-unit:
 # any other way that does not match: vX.Y.Z, X.Y.Z in galaxy.yml, and a commit
 # of the default branch - a tag on an unmerged branch is code nobody reviewed.
 release-version:
-  image: python:3.12-slim
+  image: $CI_IMAGE
   stage: validation
   variables:
     GIT_DEPTH: "0"
@@ -334,7 +408,6 @@ release-version:
       echo "galaxy.yml and the tag agree: $declared"
     - |
       set -e
-      apt-get update -qq && apt-get install -y -qq git > /dev/null
       git config --global --add safe.directory "$CI_PROJECT_DIR"
       git fetch -q origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
       git merge-base --is-ancestor "$CI_COMMIT_SHA" "origin/$CI_DEFAULT_BRANCH" \
@@ -347,16 +420,13 @@ release-version:
 # ---------------------------------------------------------------------------
 
 .aix:
-  image: python:3.12-slim
+  image: $CI_IMAGE
   variables:
     ANSIBLE_STDOUT_CALLBACK: default
   before_script:
-    - apt-get update -qq && apt-get install -y -qq openssh-client >/dev/null
-    - pip install --quiet --no-cache-dir ansible-core
-    # From requirements.yml, not a hand-picked list: forge_preflight checks the
-    # collections it declares, and a subset fails that check. That file holds
-    # the traditional plane only - no Kubernetes collection is installed here.
-    - ansible-galaxy collection install --force -r collections/requirements.yml >/dev/null
+    # ssh, ansible-core and the collections of requirements.yml come in the
+    # image: forge_preflight checks the collections that file declares, and
+    # finds them on ANSIBLE_COLLECTIONS_PATH.
     # The key and the known host, from CI variables, never from the repository.
     - |
       set -e
@@ -414,7 +484,10 @@ release-version:
 # mount, the /etc/filesystems stanza), so it is an .aix-change job: the default
 # branch only. A replay changes nothing; the run must say so, or the mount is
 # being redone each time, which means it does not survive. See
-# roles/binaries_share.
+# roles/binaries_share. Then the unmount, in CHECK mode only: it reads the
+# mount the same way, says it would unmount the declared share and unmounts
+# nothing - every job after this one reads from the share. See
+# roles/binaries_unshare.
 aix:share:
   extends: .aix-change
   stage: validation
@@ -423,9 +496,10 @@ aix:share:
     - ansible-playbook -i $AIX_INVENTORY $COLLECTION/playbooks/binaries_mount.yml > share-replay.log
     - cat share-replay.log
     - bash ci/assert-idempotent.sh share-replay.log
+    - ansible-playbook -i $AIX_INVENTORY $COLLECTION/playbooks/binaries_unmount.yml --check | tee unshare-check.log
   artifacts:
     when: always
-    paths: [share.log, share-replay.log]
+    paths: [share.log, share-replay.log, unshare-check.log]
     expire_in: 1 week
 
 # The mount point that holds the IBM binaries, before anything reads it.
