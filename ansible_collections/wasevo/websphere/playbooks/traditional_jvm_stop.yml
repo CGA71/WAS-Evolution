@@ -5,6 +5,10 @@
 #
 #   ansible-playbook -i inventories/aix <this> -e jvm_batch=1024
 #   ansible-playbook -i inventories/aix <this> -e jvm_batch=ALL
+#   ansible-playbook -i inventories/aix <this> -e jvm_batch=ALL -e jvm_node=<WAS node>
+#
+# jvm_node - the form's "Node agent" - keeps the JVMs of one node agent: the
+# WAS node name its profile gives (WAS_NODE). ALL, the default: every node.
 #
 # stopServer.sh for each JVM of the batch, all at once; a JVM still alive
 # after jvm_stop_timeout is killed (SIGTERM, then SIGKILL after

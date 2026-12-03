@@ -5,6 +5,10 @@
 #
 #   ansible-playbook -i inventories/aix <this> -e jvm_batch=1024
 #   ansible-playbook -i inventories/aix <this> -e jvm_batch=ALL
+#   ansible-playbook -i inventories/aix <this> -e jvm_batch=ALL -e jvm_node=<WAS node>
+#
+# jvm_node - the form's "Node agent" - keeps the JVMs of one node agent: the
+# WAS node name its profile gives (WAS_NODE). ALL, the default: every node.
 #
 # startServer.sh for each JVM of the batch, all at once, waiting for each to
 # be open for e-business (jvm_start_timeout).

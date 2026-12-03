@@ -1,6 +1,6 @@
 {
   "name": "WAS AIX JVM batch",
-  "description": "Which batch of application server JVMs to stop or start: the JVMs whose maximum heap is in the batch's range (inventories/aix/group_vars/all/45_jvm_batches.yml).",
+  "description": "Which batch of application server JVMs to stop or start, and on which node agent: the JVMs whose maximum heap is in the batch's range (inventories/aix/group_vars/all/45_jvm_batches.yml), on the node asked for.",
   "spec": [
     {
       "question_name": "JVM batch",
@@ -12,6 +12,17 @@
       "max": 1024,
       "default": "512",
       "choices": "512\n1024\n1536\n2048\nALL\nNODEAGENT\nDMGR"
+    },
+    {
+      "question_name": "Node agent",
+      "question_description": "The WAS node whose JVMs are stopped or started: the node agent's node, as its profile names it (WAS_NODE in bin/setupCmdLine.sh). ALL: every node of the run. A name no host carries is refused, with the nodes found. Not used for DMGR.",
+      "variable": "jvm_node",
+      "type": "text",
+      "required": true,
+      "min": 1,
+      "max": 128,
+      "default": "ALL",
+      "choices": ""
     }
   ]
 }

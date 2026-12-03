@@ -4,7 +4,8 @@
 #   1. read the node: every application server of every profile, its -Xmx,
 #      whether it runs - from the profile's own configuration (setupCmdLine,
 #      serverindex.xml, server.xml), so no name is composed or assumed;
-#   2. place each JVM in its batch (jvm_batches) and keep the one asked for;
+#   2. place each JVM in its batch (jvm_batches) and keep the one asked for,
+#      on the node agent asked for (jvm_node, ALL for every node);
 #   3. stop them all at once - the stop command, then a kill for any JVM
 #      still alive after jvm_stop_timeout - or start them all at once;
 #   4. refuse to call it done while a JVM of the batch is in the wrong state.
@@ -74,6 +75,51 @@
                                 'type': type, 'batch': batch}) -%}
       {%- endfor -%}{{ out }}
 
+# The node agent asked for (jvm_node): only its node's processes are kept. A
+# name no host of the run carries is a typo, refused before anything is
+# touched; a host that does not carry it has nothing to do and leaves the run.
+- name: JVM batch - the node agent asked for
+  ansible.builtin.set_fact:
+    _jvm_node: "{{ jvm_node | default('ALL', true) | string | trim }}"
+    _jvm_node_filter: >-
+      {{ (jvm_node | default('ALL', true) | string | trim | upper) != 'ALL'
+         and (jvm_batch | string | upper) != 'DMGR' }}
+
+- name: JVM batch - the node agent asked for is on a host of this run
+  ansible.builtin.assert:
+    that:
+      - _jvm_node in _nodes
+    fail_msg: >-
+      Node agent "{{ _jvm_node }}" is on no host of this run. Nodes found:
+      {{ _nodes | join(', ') or 'none' }}. ALL acts on every node.
+    quiet: true
+  vars:
+    _nodes: >-
+      {{ ansible_play_hosts | map('extract', hostvars) | map(attribute='_jvm_all', default=[])
+         | flatten | map(attribute='node') | unique | sort | list }}
+  run_once: true
+  when: _jvm_node_filter | bool
+
+- name: JVM batch - this host does not carry the node agent asked for
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} carries {{ _jvm_all | map(attribute='node') | unique | join(', ') or 'no node' }},
+      not {{ _jvm_node }}: nothing to do here.
+  when:
+    - _jvm_node_filter | bool
+    - _jvm_node not in (_jvm_all | map(attribute='node') | list)
+
+- name: JVM batch - leave the hosts that do not carry the node agent asked for
+  ansible.builtin.meta: end_host
+  when:
+    - _jvm_node_filter | bool
+    - _jvm_node not in (_jvm_all | map(attribute='node') | list)
+
+- name: JVM batch - only the processes of the node agent asked for
+  ansible.builtin.set_fact:
+    _jvm_all: "{{ _jvm_all | selectattr('node', 'equalto', _jvm_node) | list }}"
+  when: _jvm_node_filter | bool
+
 - name: JVM batch - the JVMs of this batch
   ansible.builtin.set_fact:
     _jvm_selected: >-
@@ -110,6 +156,7 @@
   ansible.builtin.debug:
     msg:
       - "action  : {{ jvm_batch_action }} batch {{ jvm_batch }}"
+      - "node    : {{ _jvm_node if _jvm_node_filter | bool else 'every node of this host' }}"
       - "JVMs    : {{ _jvm_selected | map(attribute='server') | join(', ') or 'none on this node' }}"
       - "already : {{ _jvm_selected | selectattr('state', 'equalto', _done_state) | map(attribute='server') | join(', ') or '-' }}"
   vars:
