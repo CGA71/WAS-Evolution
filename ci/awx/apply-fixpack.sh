@@ -140,20 +140,7 @@ fi
 say "AWX objects"
 # ---------------------------------------------------------------------------
 api GET /ping/ >/dev/null || die "cannot reach $API"
-# /ping/ answers anyone: the login is proved on /me/, which answers only an
-# authenticated user - otherwise AWX's own reason, not a Python traceback.
-api GET /me/ | py 'import json,sys
-try:
-    d = json.load(sys.stdin)
-except ValueError:
-    raise SystemExit("   FAIL  AWX did not answer /me/ in JSON")
-if not d.get("results"):
-    raise SystemExit("   FAIL  AWX refused the login: %s" % (d.get("detail") or json.dumps(d)[:300]))
-print("   ok    logged in as %s" % d["results"][0].get("username"))' \n    || die "check AWX_USER (${AWX_USER}) and its password, or AWX_TOKEN_FILE / AWX_NETRC_FILE"
-ORG_ID="$(api GET "/organizations/" | py 'import json,sys
-r = json.load(sys.stdin).get("results") or []
-print(r[0]["id"] if r else "")')"
-[ -n "$ORG_ID" ] || die "no organization visible to ${AWX_USER}: it needs a role in one"
+ORG_ID="$(api GET "/organizations/" | py 'import sys,json;print(json.load(sys.stdin)["results"][0]["id"])')"
 PROJECT_ID="$(id_of projects "$PROJECT")"
 [ -n "$PROJECT_ID" ] || die "no project \"$PROJECT\""
 INV_ID="$(id_of inventories "$INVENTORY")"
