@@ -179,10 +179,20 @@ ok "project updated"
 # ---------------------------------------------------------------------------
 say "Job templates"
 # ---------------------------------------------------------------------------
+# Attach a credential, then read the template's credentials back: AWX answers a
+# refused attach with a JSON body, not an HTTP failure curl would see. Without
+# its Machine credential a job connects as the execution environment's own
+# account - "ssh root@<host>: Permission denied" - so a missing one stops the
+# script, with AWX's reason.
 attach_cred() {
-    local jt="$1" cred="$2"
-    if [ -n "$cred" ]; then
-        api POST "/job_templates/$jt/credentials/" -d "{\"id\": $cred}" >/dev/null || true
+    local jt="$1" cred="$2" answer
+    [ -n "$cred" ] || return 0
+    answer="$(api POST "/job_templates/$jt/credentials/" -d "{\"id\": $cred}")" || true
+    if ! api GET "/job_templates/$jt/credentials/?page_size=200" | py 'import sys,json
+sys.exit(0 if any(str(c["id"]) == sys.argv[1] for c in json.load(sys.stdin).get("results", [])) else 1)' "$cred"; then
+        printf '   FAIL  credential %s not attached to template %s - AWX said: %s\n' \
+            "$cred" "$jt" "${answer:0:400}" >&2
+        return 1
     fi
 }
 # spec: a form file, or several joined by "+" - their questions merged, in
@@ -217,9 +227,11 @@ if ee:
     b["execution_environment"] = int(ee)
 print(json.dumps(b))' "$name" "$COL/$playbook" "$INV_ID" "$PROJECT_ID" "$EE_ID" "$extra" > "$BODY"
     id="$(upsert job_templates "$name")"
-    attach_cred "$id" "$MACHINE_CRED_ID"
-    attach_cred "$id" "$VAULT_CRED_ID"
-    attach_cred "$id" "$WAS_CRED_ID"
+    attach_cred "$id" "$MACHINE_CRED_ID" || die "$name has no Machine credential: its jobs would ssh as root"
+    attach_cred "$id" "$VAULT_CRED_ID" || note "$name: vault credential not attached"
+    attach_cred "$id" "$WAS_CRED_ID" || note "$name: WAS credential not attached"
+    ok "$name: credentials $(api GET "/job_templates/$id/credentials/" | py 'import sys,json
+print(", ".join(c["name"] for c in json.load(sys.stdin).get("results", [])))')" >&2
     form "job_templates/$id" "$spec" "$name" >&2
     printf '%s' "$id"
 }
@@ -228,7 +240,7 @@ START_ID="$(make_jt "$START_JT" traditional_jvm_start.yml jvm-batch.json+jvm-nod
 make_jt "$DMGR_JT" traditional_fixpack_dmgr.yml fixpack-target.json "fixpack_dmgr_hosts: dmgr" >/dev/null
 make_jt "$IHS_JT" traditional_fixpack_ihs.yml fixpack-target.json "fixpack_ihs_hosts: was_install" >/dev/null
 make_jt "$ROLLBACK_JT" traditional_fixpack_rollback.yml fixpack-rollback.json "fixpack_hosts: was_install" >/dev/null
-attach_cred "$FIXPACK_ID" "$VAULT_CRED_ID"
+attach_cred "$FIXPACK_ID" "$VAULT_CRED_ID" || note "$FIXPACK_JT: vault credential not attached"
 
 # ---------------------------------------------------------------------------
 say "Workflow"
