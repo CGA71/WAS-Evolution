@@ -27,11 +27,42 @@
 #
 # Installation Manager itself is never rolled back: a newer Installation
 # Manager runs the older packages.
+#
+# THE ACCOUNT, as for the fix pack (lab_apply_fixpacks.yml). The job connects
+# with the AWX Machine credential, then every task runs through "sudo su - was"
+# - "become: true" below lands on was, not root (playbooks/group_vars/all.yml).
+# Never as root: imcl run as root reads another registry than was's and fails
+# with "The registry information does not exist or does not match with this
+# executable". The first task proves it: it prints the account in the job
+# output and stops the job, before any imcl, when it is not the WAS account.
 
 - name: Fix pack come back - WAS, IHS, plugin, SDK
   hosts: "{{ fixpack_hosts | default('was_install') }}"
   gather_facts: false
   become: true
+
+  pre_tasks:
+    - name: The account the come back runs as
+      ansible.builtin.command:
+        cmd: id -un
+      register: _rollback_account
+      changed_when: false
+      check_mode: false
+      tags: [always]
+
+    - name: The come back runs as the WAS account, never root
+      ansible.builtin.assert:
+        that:
+          - _rollback_account.stdout | trim == (site_was_user | default('was', true))
+        fail_msg: >-
+          The tasks run as "{{ _rollback_account.stdout | trim }}", not
+          "{{ site_was_user | default('was', true) }}": imcl run by another
+          account reads another registry. Look for an ansible_become_user or a
+          wasevo_become_as set in the AWX inventory, the template's extra vars
+          or the launch's variables - the collection's playbooks/group_vars/all.yml
+          sets "sudo su - was" for every WAS server.
+        success_msg: "tasks run as {{ _rollback_account.stdout | trim }}"
+      tags: [always]
 
   roles:
     - role: wasevo.websphere.traditional.was_fixpack
