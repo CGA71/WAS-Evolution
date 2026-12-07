@@ -31,6 +31,10 @@ WHAT WAS ACCEPTS AND SHOULD NOT, refused before anything is written:
   - a datasource the settings name (a timer database, a JPA default) that the
     cell does not have - the JDBC job comes first
 
+A TARGET IS A CLUSTER, ONE SERVER, OR NODE AGENTS - one node's, or every
+node's ("*"). It may exclude servers by node/server: those a more precise
+declaration covers, so that two declarations never fight over one server.
+
 ONE VALUE PER SERVER WHERE IT MUST BE. A value may carry {node} and {server},
 replaced for each server - a transaction log directory is per server by
 nature, and peer recovery needs each member's own log where every other
@@ -66,9 +70,29 @@ COMPONENTS = {
     "HPELLog": ("HighPerformanceExtensibleLogging", False),
     "HPELTrace": ("HighPerformanceExtensibleLogging", False),
     "HPELTextLog": ("HighPerformanceExtensibleLogging", False),
+    # The service log, activity.log, of the basic mode.
+    "ServiceLog": ("RASLoggingService", False),
+    # native_stdout.log and native_stderr.log: what the process itself writes,
+    # outside the JVM's own logging - in both modes.
+    "OutputRedirect": ("JavaProcessDef", False),
     # Performance Monitoring Infrastructure - family 6.
     "PMIService": ("Server", False),
 }
+
+# SystemOut.log and SystemErr.log: two objects of ONE type, StreamRedirect,
+# told apart only by the Server attribute that holds each. Declared under
+# these two names; every server, node agents included, carries both.
+STREAMS = {
+    "SystemOut": "outputStreamRedirect",
+    "SystemErr": "errorStreamRedirect",
+}
+
+# What a node agent does not carry: the services of an application server.
+# Declaring one for a node agent is refused with that reason.
+APPLICATION_SERVER_ONLY = (
+    "TransactionService", "EJBContainer", "EJBCache", "EJBTimer",
+    "JavaPersistenceAPIService", "DynamicCache", "WebContainer",
+)
 
 
 def _ids(text):
@@ -89,10 +113,41 @@ def _text(value):
     return str(value)
 
 
+def _excluded(params, servers):
+    """The servers of a target, less the ones the target excludes - those a
+    more precise declaration covers (a server of its own, one node agent)."""
+    exclude = params["target"].get("exclude") or []
+    return [entry for entry in servers if "%s/%s" % (entry[0], entry[1]) not in exclude]
+
+
 def _target(admin, params):
     """(target config id or "", [(node, server, server id)]) - None when absent."""
+    resolved = _resolve(admin, params)
+    if resolved is None:
+        return None
+    return resolved[0], _excluded(params, resolved[1])
+
+
+def _resolve(admin, params):
     AdminConfig = admin["AdminConfig"]
     target = params["target"]
+    if target.get("nodeagent"):
+        # One node agent, or every node agent of the cell: the nodes the cell
+        # lists, each with its nodeagent server. The deployment manager's
+        # node has none, and is passed over.
+        wanted = target["nodeagent"]
+        if wanted == "*":
+            nodes = admin["AdminTask"].listNodes().splitlines()
+        else:
+            nodes = [wanted]
+        servers = []
+        for node in sorted([n.strip() for n in nodes if n.strip()]):
+            server_id = AdminConfig.getid("/Node:%s/Server:nodeagent/" % node)
+            if server_id:
+                servers.append((node, "nodeagent", server_id))
+        if not servers:
+            return None
+        return "", servers
     if target.get("cluster"):
         cluster_id = AdminConfig.getid("/ServerCluster:%s/" % target["cluster"])
         if not cluster_id:
@@ -111,21 +166,32 @@ def _target(admin, params):
 
 
 def _component(AdminConfig, server_id, config_type):
+    if config_type in STREAMS:
+        return AdminConfig.showAttribute(server_id, STREAMS[config_type]) or ""
     found = _ids(AdminConfig.list(config_type, server_id))
     return found and found[0] or ""
 
 
-def _jvm_properties(AdminConfig, server_id, names):
-    """name -> (property id, value) for the declared names the JVM carries."""
-    jvm = _component(AdminConfig, server_id, "JavaVirtualMachine")
+# The two property lists this handler sets: the JVM's custom properties, and
+# the environment of the process - where IBM_JAVACOREDIR and its kind live.
+PROPERTY_LISTS = {
+    "jvm_properties": ("JavaVirtualMachine", "systemProperties"),
+    "process_env": ("JavaProcessDef", "environment"),
+}
+
+
+def _properties(AdminConfig, server_id, kind, names):
+    """(owner id, {name: (property id, value)}) for the declared names."""
+    owner_type, attribute = PROPERTY_LISTS[kind]
+    owner = _component(AdminConfig, server_id, owner_type)
     found = {}
-    if not jvm:
-        return jvm, found
-    for prop in _ids(AdminConfig.showAttribute(jvm, "systemProperties")):
+    if not owner:
+        return owner, found
+    for prop in _ids(AdminConfig.showAttribute(owner, attribute)):
         name = AdminConfig.showAttribute(prop, "name")
         if name in names:
             found[name] = (prop, AdminConfig.showAttribute(prop, "value"))
-    return jvm, found
+    return owner, found
 
 
 def read(admin, params):
@@ -138,7 +204,6 @@ def read(admin, params):
         return {}
     target_id, servers = resolved
     components = params.get("components") or {}
-    properties = params.get("jvm_properties") or {}
 
     before = {"exists": True, "servers": {}}
     for node, name, server_id in servers:
@@ -152,9 +217,10 @@ def read(admin, params):
                 (attribute, AdminConfig.showAttribute(config_id, attribute))
                 for attribute in components[config_type]
             )
-        if properties:
-            jvm, found = _jvm_properties(AdminConfig, server_id, properties)
-            entry["jvm_properties"] = dict((n, found[n][1]) for n in found)
+        for kind in sorted(PROPERTY_LISTS):
+            if params.get(kind):
+                owner, found = _properties(AdminConfig, server_id, kind, params[kind])
+                entry[kind] = dict((n, found[n][1]) for n in found)
         before["servers"]["%s/%s" % (node, name)] = entry
 
     if params.get("cluster_attributes"):
@@ -187,9 +253,11 @@ def _check_names(AdminConfig, params):
     if params.get("cluster_attributes"):
         checks.append(("ServerCluster", params["cluster_attributes"]))
     for config_type, attributes in checks:
-        if config_type not in COMPONENTS and config_type != "ServerCluster":
+        if config_type not in COMPONENTS and config_type not in STREAMS \
+                and config_type != "ServerCluster":
             raise ValueError("%s is not a server setting this handler applies" % config_type)
-        known = _known_attributes(AdminConfig, config_type)
+        known = _known_attributes(AdminConfig, STREAMS.get(config_type) and "StreamRedirect"
+                                  or config_type)
         unknown = [a for a in sorted(attributes) if a not in known]
         if unknown:
             raise ValueError(
@@ -242,9 +310,9 @@ def _wanted(params, node, server):
     for config_type in sorted(components):
         entry[config_type] = dict(
             (a, _for(v, node, server)) for a, v in components[config_type].items())
-    if params.get("jvm_properties"):
-        entry["jvm_properties"] = dict(
-            (n, _for(v, node, server)) for n, v in params["jvm_properties"].items())
+    for kind in PROPERTY_LISTS:
+        if params.get(kind):
+            entry[kind] = dict((n, _for(v, node, server)) for n, v in params[kind].items())
     return entry
 
 
@@ -252,8 +320,13 @@ def plan_present(admin, params, before):
     _refuse(admin, params, before)
     if not before:
         target = params["target"]
-        what = target.get("cluster") and "cluster %s" % target["cluster"] \
-            or "server %s on node %s" % (target.get("server"), target.get("node"))
+        if target.get("nodeagent") == "*":
+            what = "a node agent"
+        elif target.get("nodeagent"):
+            what = "the node agent of node %s" % target["nodeagent"]
+        else:
+            what = target.get("cluster") and "cluster %s" % target["cluster"] \
+                or "server %s on node %s" % (target.get("server"), target.get("node"))
         if not admin.get("check_mode"):
             raise ValueError(
                 "%s does not exist in this cell. Run the cluster and member "
@@ -269,8 +342,13 @@ def plan_present(admin, params, before):
         wanted = _wanted(params, node, server)
         entry = {}
         for config_type in wanted:
-            if config_type != "jvm_properties" and current.get(config_type) is None \
-                    and not COMPONENTS[config_type][1]:
+            if server == "nodeagent" and config_type in APPLICATION_SERVER_ONLY:
+                raise ValueError(
+                    "%s is a node agent, which carries no %s - that is a "
+                    "service of an application server" % (key, config_type)
+                )
+            if config_type not in PROPERTY_LISTS and current.get(config_type) is None \
+                    and not (config_type in COMPONENTS and COMPONENTS[config_type][1]):
                 raise ValueError(
                     "server %s has no %s, which every application server "
                     "carries. Is it an application server?" % (key, config_type)
@@ -315,13 +393,16 @@ def write_present(admin, params, before):
             if different:
                 AdminConfig.modify(config_id, different)
 
-        properties = wanted.get("jvm_properties") or {}
-        if properties:
-            jvm, found = _jvm_properties(AdminConfig, server_id, properties)
+        for kind in sorted(PROPERTY_LISTS):
+            properties = wanted.get(kind) or {}
+            if not properties:
+                continue
+            owner, found = _properties(AdminConfig, server_id, kind, properties)
             for prop_name in sorted(properties):
                 if prop_name not in found:
-                    AdminConfig.create("Property", jvm,
-                                       [["name", prop_name], ["value", properties[prop_name]]])
+                    AdminConfig.create("Property", owner,
+                                       [["name", prop_name], ["value", properties[prop_name]]],
+                                       PROPERTY_LISTS[kind][1])
                 elif found[prop_name][1] != properties[prop_name]:
                     AdminConfig.modify(found[prop_name][0], [["value", properties[prop_name]]])
 

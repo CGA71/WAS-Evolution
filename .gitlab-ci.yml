@@ -183,7 +183,8 @@ syntax:
     - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_security.yml -e was_environment=SYNTAX
     - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_policy_sets.yml -e was_environment=SYNTAX
     - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_dynamic_cache.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_logging.yml -e was_environment=SYNTAX
+    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_log_management.yml -e was_environment=SYNTAX
+    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_log_cleanup.yml -e was_environment=SYNTAX
     - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_pmi.yml -e was_environment=SYNTAX
     - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/guard_target.yml -e was_environment=SYNTAX
     # The API families: catalogues over the steps above, one entry point each.

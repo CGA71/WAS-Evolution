@@ -1,0 +1,35 @@
+---
+# The purge of the javacores, heap dumps and system dumps: at the top of each
+# profile, and under the logs (log_cleanup in the inventory -
+# inventories/aix/group_vars/all/46_log_management.yml).
+#
+#   ansible-playbook -i inventories/aix <this> -e was_environment=<code>
+#   ansible-playbook -i inventories/aix <this> -e was_environment=<code> --check   # list only
+#
+# Its own job, to be scheduled (every night, for instance): the configuration
+# job never removes a file. Needs no WAS credential - it reaches no cell.
+#
+# Connects with the AWX Machine credential's account and becomes the WAS
+# account (sudo su - was), which owns what the JVMs write. Nothing runs as
+# root.
+#
+# ONE HOST AT A TIME (serial: 1): the deployment manager and a node can be the
+# same machine with the same log root, and two hosts must not purge one
+# directory at once.
+
+- name: The target this run acts on, refused early if it is missing
+  ansible.builtin.import_playbook: guard_target.yml
+
+- name: Purge the dumps on every host of the cell
+  hosts: >-
+    {{ log_cleanup_hosts
+       | default((was_dmgr_group | default('dmgr')) ~ ':' ~ (was_nodeagent_group | default('nodeagents'))) }}
+  gather_facts: false
+  become: true
+  serial: 1
+
+  tasks:
+    - name: The dumps of this host
+      ansible.builtin.include_role:
+        name: wasevo.websphere.traditional.log_management
+        tasks_from: cleanup.yml

@@ -10,7 +10,7 @@ __metaclass__ = type
 DOCUMENTATION = r"""
 ---
 module: was_server_settings
-short_description: Set the settings every server of a target carries - transactions, EJB, JPA, cache, logging, PMI, JVM
+short_description: Set the settings every server of a target carries - transactions, EJB, JPA, cache, logs, PMI, JVM
 version_added: "0.4.0"
 description:
   - Sets attributes on the objects every application server carries - its
@@ -22,9 +22,11 @@ description:
     cell, so a member added since the last run is caught up by a replay.
   - Also sets cluster attributes, such as transaction peer recovery, and the
     JPA specification level of the target.
-  - The transactions, EJB container, CDI, JPA, dynamic cache, logging and
-    PMI roles drive it; each translates an intent into the WAS attributes
+  - The transactions, EJB container, CDI, JPA, dynamic cache, log management
+    and PMI roles drive it; each translates an intent into the WAS attributes
     this module applies.
+  - A target may also be node agents - one node's, or every node's - for the
+    settings a node agent carries (its logs, its process).
 notes:
   - Every declared attribute is checked against C(AdminConfig.attributes) for
     its type before anything is written; an unknown name is refused with the
@@ -39,7 +41,7 @@ notes:
     default.
 options:
   target:
-    description: The servers the settings apply to - a cluster, or one server.
+    description: The servers the settings apply to - a cluster, one server, or node agents.
     type: dict
     required: true
     suboptions:
@@ -52,18 +54,40 @@ options:
       server:
         description: A single server name.
         type: str
+      nodeagent:
+        description:
+          - The node agent of this node, or C(*) for the node agent of every
+            node of the cell. The deployment manager's node has none.
+        type: str
+      exclude:
+        description:
+          - Servers of the target to leave alone, as C(node/server) - those a
+            more precise declaration covers.
+        type: list
+        elements: str
+        default: []
   components:
     description:
       - Configuration type to attributes. Types are C(TransactionService),
         C(EJBContainer), C(EJBCache), C(EJBTimer), C(JavaPersistenceAPIService),
         C(DynamicCache), C(WebContainer), C(RASLoggingService), C(TraceService),
         C(TraceLog), C(HighPerformanceExtensibleLogging), C(HPELLog),
-        C(HPELTrace), C(HPELTextLog), C(PMIService).
+        C(HPELTrace), C(HPELTextLog), C(ServiceLog), C(OutputRedirect),
+        C(PMIService).
+      - C(SystemOut) and C(SystemErr) are the two C(StreamRedirect) objects of
+        the server, its C(outputStreamRedirect) and C(errorStreamRedirect).
       - Only the attributes named are compared and set.
     type: dict
     default: {}
   jvm_properties:
     description: JVM custom properties, name to value, on every server of the target.
+    type: dict
+    default: {}
+  process_env:
+    description:
+      - Environment entries of the server process (C(JavaProcessDef)), name
+        to value - C(IBM_JAVACOREDIR) and its kind. C({node}) and C({server})
+        are replaced per server.
     type: dict
     default: {}
   cluster_attributes:
@@ -157,6 +181,8 @@ TARGET_SPEC = dict(
     cluster=dict(type="str"),
     node=dict(type="str"),
     server=dict(type="str"),
+    nodeagent=dict(type="str"),
+    exclude=dict(type="list", elements="str", default=[]),
 )
 
 
@@ -181,6 +207,7 @@ def main():
         target=dict(type="dict", required=True, options=TARGET_SPEC),
         components=dict(type="dict", default={}),
         jvm_properties=dict(type="dict", default={}),
+        process_env=dict(type="dict", default={}),
         cluster_attributes=dict(type="dict", default={}),
         jpa_spec_level=dict(type="str", choices=["2.0", "2.1"]),
         requires_datasources=dict(type="list", elements="str", default=[]),
@@ -189,20 +216,23 @@ def main():
     module = AnsibleModule(argument_spec=argument_spec, supports_check_mode=True)
 
     target = module.params["target"]
-    if not target.get("cluster") and not (target.get("node") and target.get("server")):
-        module.fail_json(msg="target needs a cluster, or a node and a server")
-    if target.get("cluster") and (target.get("node") or target.get("server")):
-        module.fail_json(msg="target is a cluster or a server, not both")
+    kinds = [k for k in ("cluster", "server", "nodeagent") if target.get(k)]
+    if len(kinds) != 1 or (target.get("server") and not target.get("node")) \
+            or (target.get("node") and not target.get("server")):
+        module.fail_json(msg="target is one of: a cluster, a node and a server, a nodeagent")
     if module.params["cluster_attributes"] and not target.get("cluster"):
         module.fail_json(msg="cluster_attributes need a cluster target")
+    if module.params["jpa_spec_level"] and target.get("nodeagent"):
+        module.fail_json(msg="a node agent has no JPA specification level")
     if not (module.params["components"] or module.params["jvm_properties"]
+            or module.params["process_env"]
             or module.params["cluster_attributes"] or module.params["jpa_spec_level"]):
         module.fail_json(msg="no setting in the call; the role skips the task instead of sending it")
 
     params = dict(
         (key, module.params[key]) for key in (
-            "target", "components", "jvm_properties", "cluster_attributes",
-            "jpa_spec_level", "requires_datasources",
+            "target", "components", "jvm_properties", "process_env",
+            "cluster_attributes", "jpa_spec_level", "requires_datasources",
         )
     )
 

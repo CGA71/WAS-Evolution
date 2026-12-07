@@ -616,6 +616,51 @@ payload pmi <<'JSON'
 JSON
 
 # --------------------------------------------------------------------------
+# Log management: by cluster, by server, by node agent
+# --------------------------------------------------------------------------
+# The cluster's configuration, less the member that has one of its own:
+# SystemOut and SystemErr rotation, the native logs, activity.log, and where
+# the JVM writes its dumps - an environment entry of the process.
+payload logs_cluster <<'JSON'
+{"resource":"server_settings","state":"present",
+ "params":{"target":{"cluster":"ClusterEXT","exclude":["STUBNode01/ClusterEXT_STUBNode01_02"]},"components":{"HighPerformanceExtensibleLogging":{"enable":"false"},"RASLoggingService":{"enable":"true"},"SystemOut":{"rolloverType":"BOTH","rolloverSize":"50","maxNumberOfBackupFiles":"10"},"SystemErr":{"rolloverType":"SIZE","rolloverSize":"50","maxNumberOfBackupFiles":"10"},"OutputRedirect":{"stdoutFilename":"/logs/{server}/native_stdout.log"},"ServiceLog":{"size":"5"}},"jvm_properties":{},"process_env":{"IBM_JAVACOREDIR":"/dumps/{node}/{server}"},"cluster_attributes":{},"jpa_spec_level":null,"requires_datasources":[]},
+ "check_mode":false,"save_config":true,"sync_nodes":true}
+JSON
+# The member with its own: a time rotation.
+payload logs_server <<'JSON'
+{"resource":"server_settings","state":"present",
+ "params":{"target":{"node":"STUBNode01","server":"ClusterEXT_STUBNode01_02"},"components":{"SystemOut":{"rolloverType":"TIME","baseHour":"1","rolloverPeriod":"12"}},"jvm_properties":{},"process_env":{},"cluster_attributes":{},"jpa_spec_level":null,"requires_datasources":[]},
+ "check_mode":false,"save_config":true,"sync_nodes":true}
+JSON
+# Every node agent, less STUBNode01's, which has its own. The deployment
+# manager's node, listed by the cell, has none and is passed over.
+payload logs_nodeagents <<'JSON'
+{"resource":"server_settings","state":"present",
+ "params":{"target":{"nodeagent":"*","exclude":["STUBNode01/nodeagent"]},"components":{"SystemOut":{"maxNumberOfBackupFiles":"20"}},"jvm_properties":{},"process_env":{"IBM_JAVACOREDIR":"/dumps/{node}/nodeagent"},"cluster_attributes":{},"jpa_spec_level":null,"requires_datasources":[]},
+ "check_mode":false,"save_config":true,"sync_nodes":true}
+JSON
+payload logs_nodeagent_one <<'JSON'
+{"resource":"server_settings","state":"present",
+ "params":{"target":{"nodeagent":"STUBNode01"},"components":{"SystemOut":{"maxNumberOfBackupFiles":"3"}},"jvm_properties":{},"process_env":{},"cluster_attributes":{},"jpa_spec_level":null,"requires_datasources":[]},
+ "check_mode":false,"save_config":true,"sync_nodes":true}
+JSON
+payload logs_nodeagent_tx <<'JSON'
+{"resource":"server_settings","state":"present",
+ "params":{"target":{"nodeagent":"STUBNode01"},"components":{"TransactionService":{"totalTranLifetimeTimeout":"300"}},"jvm_properties":{},"process_env":{},"cluster_attributes":{},"jpa_spec_level":null,"requires_datasources":[]},
+ "check_mode":false,"save_config":true,"sync_nodes":true}
+JSON
+payload logs_nodeagent_none <<'JSON'
+{"resource":"server_settings","state":"present",
+ "params":{"target":{"nodeagent":"STUBCellManager01"},"components":{"SystemOut":{"maxNumberOfBackupFiles":"3"}},"jvm_properties":{},"process_env":{},"cluster_attributes":{},"jpa_spec_level":null,"requires_datasources":[]},
+ "check_mode":false,"save_config":true,"sync_nodes":true}
+JSON
+payload logs_stream_misspelt <<'JSON'
+{"resource":"server_settings","state":"present",
+ "params":{"target":{"cluster":"ClusterEXT"},"components":{"SystemOut":{"rolloverSise":"5"}},"jvm_properties":{},"process_env":{},"cluster_attributes":{},"jpa_spec_level":null,"requires_datasources":[]},
+ "check_mode":false,"save_config":true,"sync_nodes":true}
+JSON
+
+# --------------------------------------------------------------------------
 # Security: the four registries
 # --------------------------------------------------------------------------
 # The bind password is a marker, searched for in every answer below.
@@ -1085,6 +1130,72 @@ expect "PMI extended"                             pmi                  true
 expect "replay (idempotency)"                     pmi                  false
 
 echo
+echo "=== log management: by cluster, by server, by node agent ==="
+# node/server=value for every object of a type - a StreamRedirect of one role
+# (out, err), or a process environment entry by name.
+log_values() {
+    "$PY" -c '
+import json, os, sys
+objs = json.load(open(os.environ["WAS_SIM_STATE"]))["objects"]
+kind, key = sys.argv[1], sys.argv[2]
+role = sys.argv[3] if len(sys.argv) > 3 else None
+def server_of(i):
+    while i in objs:
+        i = objs[i]["parent"]
+    return i.split("(", 1)[0][len("Server:"):]
+out = []
+for i, o in objs.items():
+    if o["type"] != kind or (role and o["attrs"].get("_role") != role):
+        continue
+    if kind == "Property":
+        if o["attrs"]["name"] != key or objs[o["parent"]]["type"] != "JavaProcessDef":
+            continue
+        out.append("%s=%s" % (server_of(i), o["attrs"]["value"]))
+    else:
+        out.append("%s=%s" % (server_of(i), o["attrs"].get(key, "default")))
+print(",".join(sorted(out)))
+' "$@"
+}
+only() { tr ',' '\n' | grep -- "$1" | paste -sd, -; }
+expect "cluster: rotation, native logs, dumps"    logs_cluster         true
+expect "replay (idempotency)"                     logs_cluster         false
+expect_value "the excluded member is left alone" \
+    "$(log_values StreamRedirect maxNumberOfBackupFiles out | only ClusterEXT_STUBNode01_0)" \
+    "STUBNode01/ClusterEXT_STUBNode01_01=10,STUBNode01/ClusterEXT_STUBNode01_02=default"
+expect_value "SystemErr, its own object" \
+    "$(log_values StreamRedirect rolloverSize err | only ClusterEXT_STUBNode01_01)" \
+    "STUBNode01/ClusterEXT_STUBNode01_01=50"
+expect_value "SystemOut keeps its own file name" \
+    "$(log_values StreamRedirect fileName out | only ClusterEXT_STUBNode01_01)" \
+    'STUBNode01/ClusterEXT_STUBNode01_01=${SERVER_LOG_ROOT}/SystemOut.log'
+expect_value "each member its own dump directory" \
+    "$(log_values Property IBM_JAVACOREDIR | only ClusterEXT_STUBNode01_01)" \
+    "STUBNode01/ClusterEXT_STUBNode01_01=/dumps/STUBNode01/ClusterEXT_STUBNode01_01"
+expect "server: its own, a time rotation"         logs_server          true
+expect "replay (idempotency)"                     logs_server          false
+expect "replay the cluster after it: no fight"    logs_cluster         false
+expect_value "time rotation on that member only" \
+    "$(log_values StreamRedirect rolloverType out | only ClusterEXT_STUBNode01_0)" \
+    "STUBNode01/ClusterEXT_STUBNode01_01=BOTH,STUBNode01/ClusterEXT_STUBNode01_02=TIME"
+expect "every node agent, but one"                logs_nodeagents      true
+expect "replay (idempotency)"                     logs_nodeagents      false
+expect_value "no node agent on the manager's node, none on the excluded" \
+    "$(log_values StreamRedirect maxNumberOfBackupFiles out | only nodeagent | tr ',' '\n' | grep -c 'STUBNode01/\|STUBCellManager01' || true)" "0"
+expect_value "every other node agent: 20 backups" \
+    "$(log_values StreamRedirect maxNumberOfBackupFiles out | only nodeagent | tr ',' '\n' | grep -vc '=20$' || true)" "0"
+expect "one node agent, its own"                  logs_nodeagent_one   true
+expect "replay the node agents after it"          logs_nodeagents      false
+expect_value "that one: 3 backups" \
+    "$(log_values StreamRedirect maxNumberOfBackupFiles out | only STUBNode01/nodeagent)" \
+    "STUBNode01/nodeagent=3"
+expect_refusal "a transaction service on a node agent" \
+    logs_nodeagent_tx "is a node agent"
+expect_refusal "a node with no node agent" \
+    logs_nodeagent_none "does not exist in this cell"
+expect_refusal "a misspelt rotation attribute" \
+    logs_stream_misspelt "has no attribute rolloverSise"
+
+echo
 echo "=== security: the four registries ==="
 # The active registry and the LDAP state, read from the fake cell.
 security_state() {
@@ -1405,7 +1516,7 @@ import sys
 sys.path.insert(0, sys.argv[1])
 import traditional as T
 a = T.dynacache_settings({"disk_offload": True, "disk_offload_root": "/dc"})
-b = T.logging_settings({"mode": "basic", "log_max_size": 5})
+b = T.log_management_plan([{"scope": {"cluster": "C"}, "mode": "basic", "hpel": {"log": {"max_size_mb": 5}}}])
 c = T.pmi_settings({"statistic_set": "custom"})
 d = T.security_settings({"registry": {"type": "ldap", "primary_admin_id": "a",
                          "ldap": {"server_type": "ACTIVE_DIRECTORY", "hosts": ["h"], "base_dn": "dc=x"}}})
@@ -1418,6 +1529,42 @@ print("|".join([a["settings"]["components"]["DynamicCache"]["diskOffloadLocation
                 d["settings"]["registry"]["hosts"][0]["port"], str(len(e["errors"])), str(len(f["errors"]))]))
 ' "$COLLECTION/plugins/filter")"
 expect_value "families 5, 6 and 1 rules" "$family5" "/dc/{node}/{server}|1|1|1|389|2|1"
+
+# Log management: the defaults under every configuration, the most precise
+# scope winning, what one mode or one rollover type does not use - dropped
+# when inherited, refused when declared - and the paths servers would share.
+logplan="$("$PY" -c '
+import sys
+sys.path.insert(0, sys.argv[1])
+import traditional as T
+p = T.log_management_plan([
+    {"name": "c", "scope": {"cluster": "C"}, "system_out": {"rollover": "time", "start_hour": 2}},
+    {"name": "s", "scope": {"node": "N", "server": "S"}, "mode": "hpel",
+     "hpel": {"log": {"max_age": "72h", "max_size_mb": False, "file_switch_hour": 0}}},
+    {"name": "all", "scope": {"nodeagent": "*"}},
+    {"name": "one", "scope": {"nodeagent": "N"}}],
+    {"mode": "basic", "system_out": {"rollover": "size", "max_size_mb": 50, "backups": 10},
+     "dumps": {"directory": "/d/{node}/{server}"}})
+c, s, a, o = p["configs"]
+q = T.log_management_plan([
+    {"scope": {"cluster": "C"}, "mode": "hpel", "system_out": {"backups": 1}},
+    {"scope": {"cluster": "D"}, "mode": "basic", "system_out": {"rollover": "time", "max_size_mb": 5}},
+    {"scope": {"cluster": "E"}, "mode": "basic", "trace": {"file": "/logs/trace.log"}},
+    {"scope": {"nodeagent": "*"}, "mode": "basic", "native_logs": {"stdout": "/l/{server}/o.log"}},
+    {"scope": {"cluster": "C"}, "mode": "basic"},
+    {"scope": {"node": "N", "server": "nodeagent"}, "mode": "basic"}])
+so = c["settings"]["components"]["SystemOut"]
+hl = s["settings"]["components"]["HPELLog"]
+print("|".join([str(len(p["errors"])), ",".join(c["target"]["exclude"]),
+                so["rolloverType"], so["baseHour"], str("rolloverSize" in so),
+                str("SystemOut" in s["settings"]["components"]),
+                hl["purgeMinTime"], hl["purgeBySizeEnabled"], hl["fileSwitchTime"],
+                ",".join(a["target"]["exclude"]), str("exclude" in o["target"]),
+                c["settings"]["process_env"]["IBM_HEAPDUMPDIR"], ",".join(c["dump_dirs"]),
+                str(len(q["errors"]))]))
+' "$COLLECTION/plugins/filter")"
+expect_value "log management plan" "$logplan" \
+    "0|N/S|TIME|2|False|False|72|false|0|N/nodeagent|False|/d/{node}/{server}|/d/{node}/{server}|6"
 # The library rendering's rules, on their own: a pattern that matched nothing
 # is refused, an explicit list is kept in its order, an expansion is sorted -
 # find returns files in filesystem order, and a class path that reshuffles
@@ -1506,7 +1653,7 @@ syncs="$("$PY" -c '
 import json, os
 print(json.load(open(os.environ["WAS_SIM_STATE"])).get("syncs", 0))
 ')"
-# Sixty effective changes above. The cluster: created, members created,
+# Sixty-four effective changes above. The cluster: created, members created,
 # a port pinned, a member drained, a member deleted, the cluster deleted (6).
 # The aliases: created, password rotated, deleted (3). JDBC: provider created,
 # its jar replaced, an alias created, a datasource created, its pool changed,
@@ -1515,7 +1662,8 @@ print(json.load(open(os.environ["WAS_SIM_STATE"])).get("syncs", 0))
 # limit changed, deleted (3). JMS: created, a factory changed, deleted (3).
 # JMS on IBM MQ: created, a factory moved to CLIENT, deleted (3).
 # Server settings: transactions, EJB, CDI on then back, JPA (5).
-# Dynamic cache, HPEL, PMI (3). Security: federated, LDAP, the password
+# Dynamic cache, HPEL, PMI (3). Log management: a cluster, a server of it,
+# every node agent, one node agent (4). Security: federated, LDAP, the password
 # rotated, custom (4). SSL: created, removed (2). Certificates: a node's
 # renewed, a request made, its answer received, a signer retrieved again (4).
 # Policy sets: created, an attribute changed, the copy deleted (3).
@@ -1525,11 +1673,11 @@ print(json.load(open(os.environ["WAS_SIM_STATE"])).get("syncs", 0))
 # store drift left alone and every refusal must add none - a node
 # synchronisation on a cell that did not change is a ripple through the estate
 # for nothing.
-if [ "$syncs" = "60" ]; then
-    echo "  ok     60 syncs for 60 effective changes, none for the replays, the"
+if [ "$syncs" = "64" ]; then
+    echo "  ok     64 syncs for 64 effective changes, none for the replays, the"
     echo "         check runs, the untouched password, the drift or the refusals"
 else
-    echo "  FAIL   expected 60 syncs, state reports $syncs"
+    echo "  FAIL   expected 64 syncs, state reports $syncs"
     fail=1
 fi
 

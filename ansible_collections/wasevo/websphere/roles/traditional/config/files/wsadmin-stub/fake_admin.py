@@ -83,6 +83,10 @@ GENERIC_TYPES = (
     "HPELTrace",
     "HPELTextLog",
     "PMIService",
+    "StreamRedirect",
+    "OutputRedirect",
+    "ServiceLog",
+    "JavaProcessDef",
     "Security",
     "WIMUserRegistry",
     "LDAPUserRegistry",
@@ -166,11 +170,38 @@ SERVER_COMPONENTS = {
         "enable": "true",
         "messageFilterLevel": "NONE",
     },
+    "ServiceLog": {
+        "name": "${LOG_ROOT}/activity.log",
+        "size": "2",
+        "enabled": "true",
+    },
     "TraceService": {
         "enable": "true",
         "startupTraceSpecification": "*=info",
         "traceOutputType": "SPECIFIED_FILE",
         "traceFormat": "BASIC",
+        "memoryBufferSize": "8",
+    },
+    # SystemOut.log and SystemErr.log - the fileName of each is set when the
+    # server is materialised, the rest is what both start with.
+    "StreamRedirect": {
+        "fileName": "",
+        "rolloverType": "SIZE",
+        "rolloverSize": "1",
+        "maxNumberOfBackupFiles": "5",
+        "baseHour": "24",
+        "rolloverPeriod": "24",
+        "formatWrites": "true",
+        "messageFormatKind": "BASIC",
+        "suppressWrites": "false",
+        "suppressStackTrace": "false",
+    },
+    "OutputRedirect": {
+        "stdoutFilename": "${SERVER_LOG_ROOT}/native_stdout.log",
+        "stderrFilename": "${SERVER_LOG_ROOT}/native_stderr.log",
+    },
+    "JavaProcessDef": {
+        "environment": "",
     },
     "TraceLog": {
         "fileName": "${SERVER_LOG_ROOT}/trace.log",
@@ -189,6 +220,8 @@ SERVER_COMPONENTS = {
         "purgeMinTime": "168",
         "outOfSpaceAction": "PurgeOld",
         "bufferingEnabled": "true",
+        "fileSwitchEnabled": "false",
+        "fileSwitchTime": "0",
     },
     "HPELTrace": {
         "dataDirectory": "${SERVER_LOG_ROOT}",
@@ -198,6 +231,8 @@ SERVER_COMPONENTS = {
         "purgeMinTime": "168",
         "outOfSpaceAction": "PurgeOld",
         "bufferingEnabled": "true",
+        "fileSwitchEnabled": "false",
+        "fileSwitchTime": "0",
         "memoryBufferSize": "4",
         "storageType": "DIRECTORY",
     },
@@ -206,6 +241,12 @@ SERVER_COMPONENTS = {
         "dataDirectory": "${SERVER_LOG_ROOT}",
         "purgeBySizeEnabled": "true",
         "purgeMaxSize": "50",
+        "purgeByTimeEnabled": "false",
+        "purgeMinTime": "168",
+        "outOfSpaceAction": "PurgeOld",
+        "bufferingEnabled": "true",
+        "fileSwitchEnabled": "false",
+        "fileSwitchTime": "0",
         "outputFormat": "BASIC",
         "includeTrace": "false",
     },
@@ -221,6 +262,8 @@ SERVER_COMPONENTS = {
 COMPONENT_PARENTS = {
     "ApplicationServer": "server",
     "JavaVirtualMachine": "server",
+    "JavaProcessDef": "server",
+    "OutputRedirect": "JavaProcessDef",
     "TransactionService": "ApplicationServer",
     "EJBContainer": "ApplicationServer",
     "EJBCache": "EJBContainer",
@@ -228,6 +271,7 @@ COMPONENT_PARENTS = {
     "DynamicCache": "ApplicationServer",
     "WebContainer": "ApplicationServer",
     "RASLoggingService": "server",
+    "ServiceLog": "RASLoggingService",
     "TraceService": "server",
     "TraceLog": "TraceService",
     "HighPerformanceExtensibleLogging": "server",
@@ -237,11 +281,24 @@ COMPONENT_PARENTS = {
     "PMIService": "server",
 }
 COMPONENT_ORDER = (
-    "ApplicationServer", "JavaVirtualMachine", "TransactionService", "EJBContainer",
+    "ApplicationServer", "JavaVirtualMachine", "JavaProcessDef", "OutputRedirect",
+    "TransactionService", "EJBContainer",
     "EJBCache", "EJBTimer", "DynamicCache", "WebContainer", "RASLoggingService",
-    "TraceService", "TraceLog", "HighPerformanceExtensibleLogging", "HPELLog",
+    "ServiceLog", "TraceService", "TraceLog", "HighPerformanceExtensibleLogging", "HPELLog",
     "HPELTrace", "HPELTextLog", "PMIService",
 )
+# What a node agent has not: the ApplicationServer component and what nests
+# in it. A node agent carries the logging services and the process, no more.
+APPLICATION_SERVER_TREE = (
+    "ApplicationServer", "TransactionService", "EJBContainer", "EJBCache",
+    "EJBTimer", "DynamicCache", "WebContainer",
+)
+# The two StreamRedirect objects of a server, by the Server attribute that
+# holds each.
+STREAM_ATTRIBUTES = {
+    "outputStreamRedirect": ("out", "SystemOut"),
+    "errorStreamRedirect": ("err", "SystemErr"),
+}
 
 # security.xml of a new deployment manager profile created with administrative
 # security on: federated repositories active, the other three registries
@@ -399,6 +456,10 @@ ATTRIBUTE_DEFAULTS = {
     "HPELTrace": SERVER_COMPONENTS["HPELTrace"],
     "HPELTextLog": SERVER_COMPONENTS["HPELTextLog"],
     "PMIService": SERVER_COMPONENTS["PMIService"],
+    "ServiceLog": SERVER_COMPONENTS["ServiceLog"],
+    "StreamRedirect": SERVER_COMPONENTS["StreamRedirect"],
+    "OutputRedirect": SERVER_COMPONENTS["OutputRedirect"],
+    "JavaProcessDef": SERVER_COMPONENTS["JavaProcessDef"],
     "Library": {
         "classPath": "",
         "nativePath": "",
@@ -574,10 +635,17 @@ class FakeAdminConfig(object):
             return None
         node_server = str(scope)[len(prefix):].split("(", 1)[0]
         node, _, server = node_server.partition("/")
+        if server == "nodeagent":
+            return self._has_nodeagent(node) and (node, server) or None
         for member in self.state["members"].values():
             if member["nodeName"] == node and member["memberName"] == server:
                 return node, server
         return None
+
+    def _has_nodeagent(self, node):
+        """A node of the cell carries a node agent: every node holding a
+        serverindex here, which is every node a member was created on."""
+        return any(index["node"] == node for index in self.state["indexes"].values())
 
     def _materialise_server(self, scope):
         """Give a member server the objects a real one has from its creation.
@@ -585,21 +653,34 @@ class FakeAdminConfig(object):
         Created lazily, on the first read, because the member handler predates
         them; the result is the same as if createClusterMember had made them.
         """
-        if self._member_server(scope) is None:
+        found = self._member_server(scope)
+        if found is None:
             return
+        nodeagent = found[1] == "nodeagent"
         # Each missing one, so a state written before a component existed in
         # this fake gains it too.
         held = {}
+        streams = set()
         for config_id, obj in self.state["objects"].items():
             if obj["type"] in COMPONENT_PARENTS and self._within(config_id, scope):
                 held[obj["type"]] = config_id
+            if obj["type"] == "StreamRedirect" and obj["parent"] == scope:
+                streams.add(obj["attrs"].get("_role"))
         for config_type in COMPONENT_ORDER:
-            if config_type in held:
+            if config_type in held or (nodeagent and config_type in APPLICATION_SERVER_TREE):
                 continue
             parent_type = COMPONENT_PARENTS[config_type]
             parent = scope if parent_type == "server" else held[parent_type]
-            attrs = {"systemProperties": []} if config_type == "JavaVirtualMachine" else {}
+            attrs = {}
+            if config_type == "JavaVirtualMachine":
+                attrs = {"systemProperties": []}
+            if config_type == "JavaProcessDef":
+                attrs = {"environment": []}
             held[config_type] = self._create_object(config_type, config_type, attrs, parent)
+        for role, name in sorted(STREAM_ATTRIBUTES.values()):
+            if role not in streams:
+                self._create_object("StreamRedirect", name, {
+                    "_role": role, "fileName": "${SERVER_LOG_ROOT}/%s.log" % name}, scope)
 
     def _materialise_security(self):
         """security.xml as a new profile has it, and a key store pair and a
@@ -681,7 +762,8 @@ class FakeAdminConfig(object):
     def _drop_server_objects(self, node, server):
         scope = scope_id("Server", "%s/%s" % (node, server))
         for config_id in [c for c, o in self.state["objects"].items()
-                          if o["parent"] == scope and o["type"] in COMPONENT_PARENTS]:
+                          if o["parent"] == scope
+                          and (o["type"] in COMPONENT_PARENTS or o["type"] == "StreamRedirect")]:
             self.remove(config_id)
         self.state["jpa_levels"].pop(scope, None)
 
@@ -731,6 +813,10 @@ class FakeAdminConfig(object):
             kind, name = parts[0].split(":", 1)
             return scope_id(kind, name)
         if len(parts) == 2 and parts[0].startswith("Node:") and parts[1].startswith("Server:"):
+            # A node agent exists on the nodes the cell knows, and only there:
+            # the deployment manager's node has none, and getid says "".
+            if parts[1][7:] == "nodeagent" and not self._has_nodeagent(parts[0][5:]):
+                return ""
             return scope_id("Server", "%s/%s" % (parts[0][5:], parts[1][7:]))
         raise NotImplementedError(
             "fake AdminConfig.getid does not know pattern %r" % pattern
@@ -783,12 +869,17 @@ class FakeAdminConfig(object):
             _store(self.state)
             return config_id
         if config_type == "Property":
-            if self.state["objects"][parent]["type"] != "JavaVirtualMachine":
-                raise ValueError("this fake creates a Property under a JavaVirtualMachine "
-                                 "or a custom registry only")
-            props = self.state["objects"][parent]["attrs"].setdefault("systemProperties", [])
+            owner_type = self.state["objects"][parent]["type"]
+            lists = {"JavaVirtualMachine": "systemProperties", "JavaProcessDef": "environment"}
+            if owner_type not in lists:
+                raise ValueError("this fake creates a Property under a JavaVirtualMachine, "
+                                 "a JavaProcessDef or a custom registry only")
+            if parent_attribute not in (None, lists[owner_type]):
+                raise ValueError("a %s's Property goes in its %s, not %r"
+                                 % (owner_type, lists[owner_type], parent_attribute))
+            props = self.state["objects"][parent]["attrs"].setdefault(lists[owner_type], [])
             if any(self.state["objects"][p]["attrs"]["name"] == attrs.get("name") for p in props):
-                raise RuntimeError("JVM property %r already exists - the handler should have "
+                raise RuntimeError("property %r already exists - the handler should have "
                                    "modified it" % attrs.get("name"))
             props.append(config_id)
             _store(self.state)
@@ -799,6 +890,16 @@ class FakeAdminConfig(object):
         return config_id
 
     def showAttribute(self, config_id, attribute):
+        # A server's SystemOut and SystemErr: the StreamRedirect each of its
+        # two attributes holds.
+        if str(config_id).startswith("Server:") and attribute in STREAM_ATTRIBUTES:
+            self._materialise_server(config_id)
+            role = STREAM_ATTRIBUTES[attribute][0]
+            for stream_id, obj in self.state["objects"].items():
+                if obj["type"] == "StreamRedirect" and obj["parent"] == config_id \
+                        and obj["attrs"].get("_role") == role:
+                    return stream_id
+            return None
         for store, reader in (
             ("clusters", self._show_cluster),
             ("members", self._show_member),
@@ -1151,6 +1252,12 @@ class FakeAdminTask(object):
 
     def __init__(self, config):
         self.config = config
+
+    def listNodes(self, *args):
+        """The node names of the cell, one per line: every node holding a
+        serverindex, and the deployment manager's, which has no node agent."""
+        nodes = set(index["node"] for index in self.config.state["indexes"].values())
+        return "\n".join(sorted(nodes) + ["STUBCellManager01"])
 
     @classmethod
     def _named(cls, args, flag, default=REQUIRED):

@@ -1,0 +1,55 @@
+---
+# Every log setting of the application servers and the node agents, one
+# configuration per cluster, server or node agent (log_management in the
+# inventory - inventories/aix/group_vars/all/46_log_management.yml).
+#
+#   ansible-playbook -i inventories/aix <this> \
+#       -e was_environment=<code> -e was_topology=nd -e config_dmgr_hosts=dmgr -e @admin.json
+#
+# ONE ROLE, TWO PLAYBOOKS. This one configures; traditional_log_cleanup.yml
+# purges the dumps. These settings apply at server start: the result lists
+# the servers to restart, and nothing here restarts them.
+#
+# Every play connects with the AWX Machine credential's account and becomes
+# the WAS account (sudo su - was) - the collection's escalation
+# (playbooks/group_vars/all.yml). Nothing runs as root.
+#
+# THREE PLAYS, for the same reason as traditional_log_root.yml: a node name is
+# only known on its node, so the nodes resolve theirs first, the deployment
+# manager writes the configuration, then each node creates the dump
+# directories its servers were given.
+
+- name: The target this run acts on, refused early if it is missing
+  ansible.builtin.import_playbook: guard_target.yml
+
+- name: Resolve the node names
+  hosts: "{{ log_management_node_hosts | default(was_nodeagent_group | default('nodeagents')) }}"
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: Resolve the model and the names
+      ansible.builtin.include_role:
+        name: wasevo.websphere.model
+
+- name: Every log configuration, from the deployment manager
+  hosts: >-
+    {{ config_dmgr_hosts
+       | default((was_environment | default('no-environment-supplied')) | lower
+                 ~ ':&' ~ (was_dmgr_group | default('dmgr'))) }}
+  gather_facts: true
+  become: true
+
+  roles:
+    - role: wasevo.websphere.traditional.log_management
+
+- name: The dump directories, on each node
+  hosts: "{{ log_management_node_hosts | default(was_nodeagent_group | default('nodeagents')) }}"
+  gather_facts: false
+  become: true
+
+  tasks:
+    - name: The dump directories of the node's servers
+      ansible.builtin.include_role:
+        name: wasevo.websphere.traditional.log_management
+        tasks_from: dump_dirs.yml

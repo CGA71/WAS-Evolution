@@ -933,7 +933,7 @@ playbook imports its roles' playbooks in order.
 | 2 | Persistence and data - JPA, JDBC | JDBC, JPA | `family_2_persistence.yml` | - |
 | 3 | Enterprise components - EJB, CDI, JTA/JTS | transactions and peer recovery, EJB container and timers, CDI | `family_3_enterprise.yml` | - |
 | 4 | Messaging and integration - JMS | SIBus, JMS on the bus and on IBM MQ | `family_4_messaging.yml` | - |
-| 5 | Proprietary and extended APIs | SSL and signers, security and the user registry (all four types), J2C aliases, shared libraries, dynamic cache, logging and HPEL | `family_5_extended.yml` | - |
+| 5 | Proprietary and extended APIs | SSL and signers, security and the user registry (all four types), J2C aliases, shared libraries, dynamic cache, log management | `family_5_extended.yml` | - |
 | 6 | JMX and management - PMI, MBeans | PMI | `family_6_management.yml` | - |
 | 7 | MicroProfile | - | - | phase 2, the Liberty back-end |
 
@@ -967,7 +967,7 @@ names another scope when it needs one.
 | 18 | `traditional_security.yml` | global security and the user registry | 5 |
 | 19 | `traditional_policy_sets.yml` | web services policy sets | 1 |
 | 20 | `traditional_dynamic_cache.yml` | dynamic cache and servlet caching | 5 |
-| 21 | `traditional_logging.yml` | logging, trace and HPEL | 5 |
+| 21 | `traditional_log_management.yml` | logs of servers and node agents by scope, rotation, HPEL, dump directories | 5 |
 | 22 | `traditional_pmi.yml` | PMI | 6 |
 
 ### J2C authentication aliases
@@ -1407,15 +1407,14 @@ profile or a certificate procedure this role does not stand in for.
 When the cell's `dynamicallyUpdateSSLConfig` is off, the module lists the
 cell to restart.
 
-### Dynamic cache, logging and HPEL, PMI
+### Dynamic cache, PMI
 
-Three more intents on `was_server_settings`, applied to every server of the
+Two more intents on `was_server_settings`, applied to every server of the
 target read from the cell, with the servers to restart listed - the same
 mechanism as the transactions, see the section above.
 
 ```yaml
 dynamic_cache: { enabled: true, cache_size: 3000, disk_offload: true, disk_offload_root: /var/was/dynacache }
-logging:       { mode: hpel, trace_spec: "*=info", repository_root: /var/was/logs, log_max_size: 500, log_max_age: 72h }
 pmi:           { enabled: true, statistic_set: extended }
 ```
 
@@ -1423,15 +1422,70 @@ pmi:           { enabled: true, statistic_set: extended }
 |---|---|
 | members sharing one disk offload directory | each overwrites the others' cache files - the role appends `<node>/<server>` to the root |
 | a disk offload setting without `disk_offload: true` | keeps it, never uses it |
-| a setting of the other logging mode | keeps it, never uses it |
-| a trace specification that is not `<component>=<level>` | starts the server with it |
 | PMI `custom` | needs a counter-by-counter specification this role does not carry |
 
-`hpel` turns the HPEL service on and basic logging off in one change, as
-IBM's procedure does; `*=all`, `*=finest`, `*=finer` and `*=fine` are
-accepted with a warning. The HPEL trace specification attribute
-(`startupTraceSpec`) is taken from `server.xml`; the handler checks it, like
-every name, against `AdminConfig.attributes` before writing.
+### Log management: by cluster, server or node agent
+
+Role [`log_management`](ansible_collections/wasevo/websphere/roles/traditional/log_management/defaults/main.yml),
+which replaces the former `logging` role. Every log setting of the application
+servers **and the node agents**, one configuration per **scope**, on a site
+baseline - declared in [`46_log_management.yml`](inventories/aix/group_vars/all/46_log_management.yml):
+
+```yaml
+log_management_defaults:            # under every configuration, key by key
+  mode: basic
+  system_out: { rollover: size, max_size_mb: 50, backups: 10 }
+  dumps:      { directory: "/was_commun/applogs/{server}/dumps" }
+log_management:
+  - { name: cluster, scope: { cluster: ClusterEXT01 } }
+  - { name: one JVM, scope: { node: WasNode01, server: srv01 },
+      system_out: { rollover: time, start_hour: 24, period_hours: 24, backups: 14 } }
+  - { name: node agents, scope: { nodeagent: "*" } }      # or { nodeagent: WasNode01 }
+```
+
+What it sets, all of it on `was_server_settings`: the mode (basic or HPEL, both
+flags in one change, as IBM's procedure); the trace - its specification, its
+output (file or memory buffer), its format, `trace.log` and its rotation;
+`SystemOut.log` and `SystemErr.log` - file, rotation by size, time or both,
+first hour and period, backups kept, format, what applications print; the
+message filter; `activity.log`; `native_stdout.log` and `native_stderr.log`;
+in HPEL, the log, trace and text log repositories - directory, purge by size
+and by age, out of space action, buffering, daily file switch, storage of the
+trace, format of the text log; and **where the JVM writes its javacores, heap
+dumps and system dumps** (`IBM_JAVACOREDIR`, `IBM_HEAPDUMPDIR`,
+`IBM_COREDIR` in the process environment), the directories created on each
+node. `{node}` and `{server}` are replaced per server.
+
+**The most precise scope wins, whole.** A server with a configuration of its
+own is excluded from its cluster's, a node agent with one from `"*"`: two
+configurations never write the same server, and a replay changes nothing.
+The handler takes a node agent target (`nodeagent: <node> | "*"`), and refuses
+on it what only an application server carries (transactions, EJB...).
+
+| Mistake | What WAS does with it |
+|---|---|
+| a section of the other mode (`system_out` in HPEL, `hpel` in basic) | keeps it, never uses it - refused; inherited from the defaults, dropped |
+| a rotation setting the rollover type does not use (`max_size_mb` with `rollover: time`) | same |
+| a file every member of a cluster would share | each JVM writes over the others - put `{server}` or `${SERVER_LOG_ROOT}` in it (`{node}` for every node agent) |
+| a trace specification that is not `<component>=<level>` | starts the server with it |
+| two configurations of one scope | refused |
+
+`*=all`, `*=finest`, `*=finer` and `*=fine` are accepted with a warning. Every
+attribute name is checked against `AdminConfig.attributes` before writing.
+The settings apply at the next start of each server: the run lists them and
+restarts none. Every play becomes `was` (`become: true`).
+
+**The purge**, [`traditional_log_cleanup.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_log_cleanup.yml),
+its own AWX job (*WAS AIX - Log cleanup: javacores and dumps*, outside the
+build workflow, to schedule - the schedule's extra variables carry
+`was_environment`). On every host of the cell, one at a time, as `was`: the
+`javacore.*.txt`, `heapdump.*.phd`, `core.*.dmp`, `Snap.*.trc`,
+`jitdump.*.dmp` older than `log_cleanup.older_than_days` (30), at the **top**
+of the profile only - below are the configuration and the applications - and
+anywhere under the log root and `log_cleanup.paths`. In check mode it lists
+and removes nothing. Refused: no age, a pattern matching every file, a
+directory that is not absolute or less than two levels deep. The
+configuration job never removes a file.
 
 ### Web services policy sets
 
@@ -1488,7 +1542,7 @@ bash ci/awx/apply-templates.sh            # the configuration templates 9-23, ap
 | 4. Fix packs: WAS | `lab_apply_fixpacks.yml` | the same playbook and form: the component, its version, its home |
 | 5. Profiles | `lab_create_profiles.yml` | deployment manager, then the federated node |
 | 6. Cluster · 7. Cluster members · 8. Start | | `config_dmgr_hosts: dmgr` |
-| 9 – 24 | J2C, JDBC, shared libraries, SIBus, JMS, transactions, EJB, CDI, JPA, SSL, security, policy sets, dynamic cache, logging, PMI, log root (`traditional_log_root.yml`) | by `apply-templates.sh` |
+| 9 – 24 | J2C, JDBC, shared libraries, SIBus, JMS, transactions, EJB, CDI, JPA, SSL, security, policy sets, dynamic cache, log management, PMI, log root (`traditional_log_root.yml`); and, outside the workflow, the log cleanup (`traditional_log_cleanup.yml`) | by `apply-templates.sh` |
 
 Outside the chain, on the same inventory: **WAS AIX - Binaries share: unmount** (`binaries_unmount.yml`, role `binaries_unshare`), launched alone — a node of it would take the media away from every node after it.
 
@@ -2655,7 +2709,7 @@ et le playbook d'une famille importe ceux de ses rôles dans l'ordre.
 | 2 | Persistance et données - JPA, JDBC | JDBC, JPA | `family_2_persistence.yml` | - |
 | 3 | Composants d'entreprise - EJB, CDI, JTA/JTS | transactions et reprise par un pair, conteneur EJB et minuteurs, CDI | `family_3_enterprise.yml` | - |
 | 4 | Messagerie et intégration - JMS | SIBus, JMS sur le bus et sur IBM MQ | `family_4_messaging.yml` | - |
-| 5 | API propriétaires et étendues | SSL et signataires, sécurité et registre d'utilisateurs (les quatre types), alias J2C, bibliothèques partagées, cache dynamique, logging et HPEL | `family_5_extended.yml` | - |
+| 5 | API propriétaires et étendues | SSL et signataires, sécurité et registre d'utilisateurs (les quatre types), alias J2C, bibliothèques partagées, cache dynamique, gestion des logs | `family_5_extended.yml` | - |
 | 6 | JMX et administration - PMI, MBeans | PMI | `family_6_management.yml` | - |
 | 7 | MicroProfile | - | - | phase 2, le back-end Liberty |
 
@@ -2691,7 +2745,7 @@ elle en a besoin.
 | 18 | `traditional_security.yml` | sécurité globale et registre d'utilisateurs | 5 |
 | 19 | `traditional_policy_sets.yml` | policy sets des services web | 1 |
 | 20 | `traditional_dynamic_cache.yml` | cache dynamique et cache de servlets | 5 |
-| 21 | `traditional_logging.yml` | logging, trace et HPEL | 5 |
+| 21 | `traditional_log_management.yml` | logs des serveurs et nodeagents par scope, rotation, HPEL, répertoires de dumps | 5 |
 | 22 | `traditional_pmi.yml` | PMI | 6 |
 
 ### Alias d'authentification J2C
@@ -3156,15 +3210,14 @@ pas.
 Quand `dynamicallyUpdateSSLConfig` est coupé dans la cellule, le module liste
 la cellule à redémarrer.
 
-### Cache dynamique, logging et HPEL, PMI
+### Cache dynamique, PMI
 
-Trois intentions de plus sur `was_server_settings`, appliquées à chaque
+Deux intentions de plus sur `was_server_settings`, appliquées à chaque
 serveur de la cible lue dans la cellule, avec les serveurs à redémarrer
 listés - le même mécanisme que les transactions, voir la section précédente.
 
 ```yaml
 dynamic_cache: { enabled: true, cache_size: 3000, disk_offload: true, disk_offload_root: /var/was/dynacache }
-logging:       { mode: hpel, trace_spec: "*=info", repository_root: /var/was/logs, log_max_size: 500, log_max_age: 72h }
 pmi:           { enabled: true, statistic_set: extended }
 ```
 
@@ -3172,15 +3225,73 @@ pmi:           { enabled: true, statistic_set: extended }
 |---|---|
 | des membres partageant un répertoire de déchargement disque | chacun écrase les fichiers de cache des autres - le rôle ajoute `<nœud>/<serveur>` à la racine |
 | un réglage de déchargement disque sans `disk_offload: true` | le garde, ne s'en sert jamais |
-| un réglage de l'autre mode de logging | le garde, ne s'en sert jamais |
-| une spécification de trace qui n'est pas `<composant>=<niveau>` | démarre le serveur avec |
 | PMI `custom` | demande une spécification compteur par compteur que ce rôle ne porte pas |
 
-`hpel` allume le service HPEL et éteint le logging basique en un seul
-changement, comme la procédure IBM ; `*=all`, `*=finest`, `*=finer` et
-`*=fine` sont acceptés avec un avertissement. L'attribut de spécification de
-trace HPEL (`startupTraceSpec`) est pris dans `server.xml` ; le handler le
-vérifie, comme chaque nom, auprès d'`AdminConfig.attributes` avant d'écrire.
+### Gestion des logs : par cluster, serveur ou nodeagent
+
+Rôle [`log_management`](ansible_collections/wasevo/websphere/roles/traditional/log_management/defaults/main.yml),
+qui remplace l'ancien rôle `logging`. Tous les réglages de logs des serveurs
+d'applications **et des nodeagents**, une configuration par **scope**, sur un
+socle commun au site - déclarés dans [`46_log_management.yml`](inventories/aix/group_vars/all/46_log_management.yml) :
+
+```yaml
+log_management_defaults:            # sous chaque configuration, clé par clé
+  mode: basic
+  system_out: { rollover: size, max_size_mb: 50, backups: 10 }
+  dumps:      { directory: "/was_commun/applogs/{server}/dumps" }
+log_management:
+  - { name: cluster, scope: { cluster: ClusterEXT01 } }
+  - { name: une JVM, scope: { node: WasNode01, server: srv01 },
+      system_out: { rollover: time, start_hour: 24, period_hours: 24, backups: 14 } }
+  - { name: nodeagents, scope: { nodeagent: "*" } }       # ou { nodeagent: WasNode01 }
+```
+
+Ce qu'il règle, entièrement par `was_server_settings` : le mode (basique ou
+HPEL, les deux drapeaux en un seul changement, comme la procédure IBM) ; la
+trace - sa spécification, sa sortie (fichier ou tampon mémoire), son format,
+`trace.log` et sa rotation ; `SystemOut.log` et `SystemErr.log` - fichier,
+rotation par taille, par heure ou les deux, heure de départ et période,
+fichiers conservés, format, ce que les applications impriment ; le filtre de
+messages ; `activity.log` ; `native_stdout.log` et `native_stderr.log` ; en
+HPEL, les dépôts log, trace et text log - répertoire, purge par taille et par
+âge, action sur disque plein, tampon, bascule quotidienne de fichier, stockage
+de la trace, format du text log ; et **où la JVM écrit ses javacores, heap
+dumps et system dumps** (`IBM_JAVACOREDIR`, `IBM_HEAPDUMPDIR`, `IBM_COREDIR`
+dans l'environnement du process), répertoires créés sur chaque nœud. `{node}`
+et `{server}` sont remplacés serveur par serveur.
+
+**Le scope le plus précis gagne, entier.** Un serveur qui a sa propre
+configuration est exclu de celle de son cluster, un nodeagent qui a la sienne
+l'est de `"*"` : deux configurations n'écrivent jamais le même serveur, et un
+rejeu ne change rien. Le handler accepte une cible nodeagent
+(`nodeagent: <nœud> | "*"`) et y refuse ce que seul un serveur d'applications
+porte (transactions, EJB...).
+
+| Erreur | Ce qu'en fait WAS |
+|---|---|
+| une section de l'autre mode (`system_out` en HPEL, `hpel` en basique) | la garde, ne s'en sert jamais - refusé ; héritée des valeurs par défaut, écartée |
+| un réglage de rotation que le type de rotation n'utilise pas (`max_size_mb` avec `rollover: time`) | idem |
+| un fichier que tous les membres d'un cluster partageraient | chaque JVM écrit par-dessus les autres - y mettre `{server}` ou `${SERVER_LOG_ROOT}` (`{node}` pour tous les nodeagents) |
+| une spécification de trace qui n'est pas `<composant>=<niveau>` | démarre le serveur avec |
+| deux configurations d'un même scope | refusé |
+
+`*=all`, `*=finest`, `*=finer` et `*=fine` sont acceptés avec un
+avertissement. Chaque nom d'attribut est vérifié auprès
+d'`AdminConfig.attributes` avant d'écrire. Les réglages s'appliquent au
+prochain démarrage de chaque serveur : le run les liste et n'en redémarre
+aucun. Chaque play bascule en `was` (`become: true`).
+
+**La purge**, [`traditional_log_cleanup.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_log_cleanup.yml),
+son propre job AWX (*WAS AIX - Log cleanup: javacores and dumps*, hors du
+workflow de construction, à planifier - les variables de la planification
+portent `was_environment`). Sur chaque hôte de la cellule, un à la fois, en
+`was` : les `javacore.*.txt`, `heapdump.*.phd`, `core.*.dmp`, `Snap.*.trc`,
+`jitdump.*.dmp` plus vieux que `log_cleanup.older_than_days` (30), au
+**premier niveau** du profil seulement - en dessous sont la configuration et
+les applications - et partout sous la racine des logs et `log_cleanup.paths`.
+En mode check, il liste et ne supprime rien. Refusé : pas d'âge, un motif qui
+prend tous les fichiers, un répertoire non absolu ou à moins de deux niveaux.
+Le job de configuration ne supprime jamais de fichier.
 
 ### Policy sets des services web
 
@@ -3238,7 +3349,7 @@ bash ci/awx/apply-templates.sh            # les templates de configuration 9-23,
 | 4. Fix packs : WAS | `lab_apply_fixpacks.yml` | le même playbook et formulaire : le composant, sa version, son home |
 | 5. Profils | `lab_create_profiles.yml` | gestionnaire de déploiement, puis nœud fédéré |
 | 6. Cluster · 7. Membres · 8. Démarrage | | `config_dmgr_hosts: dmgr` |
-| 9 – 24 | J2C, JDBC, bibliothèques partagées, SIBus, JMS, transactions, EJB, CDI, JPA, SSL, sécurité, policy sets, cache dynamique, logging, PMI, racine des logs (`traditional_log_root.yml`) | par `apply-templates.sh` |
+| 9 – 24 | J2C, JDBC, bibliothèques partagées, SIBus, JMS, transactions, EJB, CDI, JPA, SSL, sécurité, policy sets, cache dynamique, gestion des logs, PMI, racine des logs (`traditional_log_root.yml`) ; et, hors workflow, la purge des logs (`traditional_log_cleanup.yml`) | par `apply-templates.sh` |
 
 Hors de la chaîne, sur le même inventaire : **WAS AIX - Binaries share: unmount** (`binaries_unmount.yml`, rôle `binaries_unshare`), lancé seul — en nœud, il retirerait les médias à tous les nœuds suivants.
 

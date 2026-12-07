@@ -1,0 +1,80 @@
+---
+# The logs of the application servers and node agents of the site - one
+# configuration per scope, on one baseline - and the purge of their dumps.
+#
+#   configure   playbooks/traditional_log_management.yml   AWX "22. Log management"
+#   purge       playbooks/traditional_log_cleanup.yml      AWX "Log cleanup", scheduled
+#
+# Every key, its values and what is refused before any session:
+# roles/traditional/log_management/defaults/main.yml. Every job connects with
+# the AWX Machine credential's account and becomes was (sudo su - was).
+#
+# Settings apply when each server starts: the run lists the servers to
+# restart, and restarts none - the JVM batch jobs do.
+
+# --------------------------------------------------------------------------
+# The baseline: under every configuration below, key by key
+# --------------------------------------------------------------------------
+log_management_defaults:
+  mode: basic
+  trace:
+    spec: "*=info"
+    max_size_mb: 20
+    backups: 5
+  # SystemOut.log and SystemErr.log: a new file past 50 MB, the last 10 kept.
+  system_out:
+    rollover: size
+    max_size_mb: 50
+    backups: 10
+  system_err:
+    rollover: size
+    max_size_mb: 50
+    backups: 10
+  # javacores, heap dumps and system dumps next to the logs of their server
+  # (/was_commun/applogs/<server>/dumps), instead of the profile root -
+  # created on each node, owned by was, and purged by the cleanup job.
+  dumps:
+    directory: "{{ was_log_root }}/{server}/dumps"
+
+# --------------------------------------------------------------------------
+# The configurations, one per scope. The most precise wins, whole:
+#   {cluster: <name>}                 every member of a cluster
+#   {node: <node>, server: <server>}  one application server - out of its cluster's
+#   {nodeagent: <node>}               one node agent - out of "*"
+#   {nodeagent: "*"}                  every node agent of the cell
+# --------------------------------------------------------------------------
+log_management:
+
+  # The members of the cluster this environment builds (30_naming.yml).
+  - name: cluster
+    scope:
+      cluster: "{{ was_cluster_name }}"
+
+  # Every node agent: the baseline as it is.
+  - name: node agents
+    scope:
+      nodeagent: "*"
+
+  # One JVM apart, for instance - its own configuration, whole:
+  #
+  # - name: one JVM, rotated every night
+  #   scope: {node: <WAS node>, server: <member>}
+  #   system_out: {rollover: time, start_hour: 24, period_hours: 24, backups: 14}
+
+# --------------------------------------------------------------------------
+# The purge: on every host of the cell, as was
+# --------------------------------------------------------------------------
+# Top of each profile (where a JVM writes its dumps when nothing redirects
+# them) and the whole log root, which holds the dump directories above.
+log_cleanup:
+  older_than_days: 30
+  profile_root: true
+  log_root: true
+  paths: []
+  patterns:
+    - "javacore.*.txt"
+    - "heapdump.*.phd"
+    - "core.*.dmp"
+    - "Snap.*.trc"
+    - "jitdump.*.dmp"
+  extra_patterns: []

@@ -811,28 +811,74 @@ def dynacache_settings(dc):
 
 
 # ---------------------------------------------------------------------------
-# Logging and trace - family 5
+# Log management - family 5
 # ---------------------------------------------------------------------------
+#
+# One configuration per scope - a cluster, one application server, one node
+# agent or every node agent - each translated into the settings
+# was_server_settings applies to that scope. The site's defaults sit under
+# every configuration, section by section; a configuration overrides them
+# key by key.
+#
+# THE MOST PRECISE SCOPE WINS, WHOLE. A server that has a configuration of
+# its own is excluded from its cluster's; a node agent that has one is
+# excluded from "every node agent". So two configurations never write the
+# same server, and a replay changes nothing - where applying the cluster then
+# the server would rewrite both every time.
 
-LOGGING_MODES = ("basic", "hpel")
-LOGGING_COMMON = ("mode", "trace_spec")
-LOGGING_HPEL = ("repository_root", "log_max_size", "log_max_age", "trace_max_size", "text_log")
-LOGGING_BASIC = ("trace_file_size", "trace_backups")
+LOG_MODES = ("basic", "hpel")
+LOG_KEYS = ("name", "scope", "mode", "trace", "system_out", "system_err",
+            "message_filter", "service_log", "native_logs", "hpel", "dumps")
+LOG_SECTIONS = ("trace", "system_out", "system_err", "service_log", "native_logs",
+                "hpel", "dumps")
+# What one mode only uses. Declared by a configuration for the other mode, it
+# is refused: WAS would keep it and never use it. Inherited from the defaults,
+# which serve both modes, it is dropped.
+LOG_MODE_ONLY = {
+    "system_out": "basic", "system_err": "basic", "message_filter": "basic",
+    "service_log": "basic", "hpel": "hpel",
+}
+TRACE_KEYS = ("spec", "output", "format", "memory_buffer", "file", "max_size_mb", "backups")
+TRACE_BASIC_ONLY = ("output", "format", "memory_buffer", "file", "max_size_mb", "backups")
+STREAM_KEYS = ("file", "rollover", "max_size_mb", "backups", "start_hour", "period_hours",
+               "format", "format_writes", "suppress_writes", "suppress_stack_trace")
+SERVICE_LOG_KEYS = ("enabled", "file", "max_size_mb")
+NATIVE_LOG_KEYS = ("stdout", "stderr")
+HPEL_KEYS = ("log", "trace", "text_log")
+HPEL_REPOSITORY_KEYS = ("directory", "max_size_mb", "max_age", "out_of_space", "buffering",
+                        "file_switch_hour")
+HPEL_TRACE_KEYS = HPEL_REPOSITORY_KEYS + ("storage", "memory_buffer_mb")
+HPEL_TEXT_KEYS = HPEL_REPOSITORY_KEYS + ("enabled", "format", "include_trace")
+DUMP_KEYS = ("directory", "javacore", "heapdump", "core")
+# Where the IBM JVM writes each kind of dump, from its environment. Unset, it
+# writes them in its working directory: the profile root.
+DUMP_VARIABLES = (("javacore", "IBM_JAVACOREDIR"), ("heapdump", "IBM_HEAPDUMPDIR"),
+                  ("core", "IBM_COREDIR"))
+
+ROLLOVER = {"size": "SIZE", "time": "TIME", "both": "BOTH", "none": "NONE"}
+MESSAGE_FORMATS = {"basic": "BASIC", "advanced": "ADVANCED"}
+TRACE_FORMATS = {"basic": "BASIC", "advanced": "ADVANCED", "log_analyzer": "LOG_ANALYZER"}
+TRACE_OUTPUTS = {"file": "SPECIFIED_FILE", "memory": "MEMORY_BUFFER"}
+MESSAGE_FILTERS = {"none": "NONE", "severe": "SEVERE", "warning": "WARNING", "info": "INFO"}
+OUT_OF_SPACE = {"purge_old": "PurgeOld", "stop_server": "StopServer",
+                "stop_logging": "StopLogging"}
+HPEL_STORAGE = {"directory": "DIRECTORY", "memory": "MEMORYBUFFER"}
+
 TRACE_LEVELS = ("all", "finest", "finer", "fine", "detail", "config", "info", "audit",
                 "warning", "severe", "fatal", "off")
 _TRACE_PART = re.compile(r"^[A-Za-z0-9_.$*\-/]+=(%s)$" % "|".join(TRACE_LEVELS))
 _TRACE_LEGACY = re.compile(r"^[A-Za-z0-9_.$*\-/]+=[a-z]+=(enabled|disabled)$")
 
 
-def _trace_spec(errors, warnings, spec):
+def _trace_spec(errors, warnings, name, spec):
     spec = str(spec).strip()
     for part in spec.split(":"):
         if not (_TRACE_PART.match(part) or _TRACE_LEGACY.match(part)):
-            errors.append("logging.trace_spec: %r is not <component>=<level>, the level "
-                          "one of %s" % (part, ", ".join(TRACE_LEVELS)))
+            errors.append("%s: %r is not <component>=<level>, the level "
+                          "one of %s" % (name, part, ", ".join(TRACE_LEVELS)))
         elif part.startswith("*=") and part.split("=")[1] in ("all", "finest", "finer", "fine"):
-            warnings.append("logging.trace_spec %s traces every component of every "
-                            "server of the target, from its next start" % part)
+            warnings.append("%s %s traces every component of every server of "
+                            "the scope, from its next start" % (name, part))
     return spec
 
 
@@ -854,80 +900,445 @@ def _hours(errors, name, value):
     return hours
 
 
-def logging_settings(lg):
-    """The log and trace mode of every server, and its settings.
+def _off(value):
+    """false or off: the purge, the file switch, turned off."""
+    return value is False or str(value).strip().lower() in ("false", "off")
 
-    hpel switches the High Performance Extensible Logging service on and the
-    basic RAS logging service off - IBM's procedure, both flags in one change,
-    applied at the next start. A setting of the other mode is refused rather
-    than written: WAS keeps it, and it never applies.
-    """
-    lg = lg or {}
-    errors = []
-    warnings = []
-    if not lg:
-        return {"settings": {}, "errors": errors, "warnings": warnings}
-    _unknown(errors, "logging", lg, LOGGING_COMMON + LOGGING_HPEL + LOGGING_BASIC)
-    mode = lg.get("mode")
-    if mode not in LOGGING_MODES:
-        errors.append("logging.mode is %r: declare basic or hpel - the trace "
-                      "specification lives in a different place in each" % (mode,))
-        return {"settings": {}, "errors": errors, "warnings": warnings}
-    other = LOGGING_BASIC if mode == "hpel" else LOGGING_HPEL
-    for key in sorted(lg):
-        if key in other:
-            errors.append("logging.%s belongs to the other mode, and mode is %s: WAS "
-                          "would keep it and never use it" % (key, mode))
+
+def _choice(errors, name, value, choices):
+    key = str(value).strip().lower()
+    if key not in choices:
+        errors.append("%s: %r is not one of %s" % (name, value, ", ".join(sorted(choices))))
+        return None
+    return choices[key]
+
+
+def _bounded(errors, name, value, low, high):
+    number = _count(errors, name, value, low)
+    if number is not None and number > high:
+        errors.append("%s: %d is above %d" % (name, number, high))
+        return None
+    return number
+
+
+def _log_path(errors, name, value):
+    """An absolute path, or one under a WAS variable - ${SERVER_LOG_ROOT}."""
+    text = str(value).strip().rstrip("/")
+    if not (text.startswith("/") or text.startswith("${")):
+        errors.append("%s %r is neither an absolute path nor under a WAS variable "
+                      "such as ${LOG_ROOT} or ${SERVER_LOG_ROOT}" % (name, value))
+        return None
+    return text
+
+
+def _mapping(errors, name, value, keys):
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        errors.append("%s is a mapping of %s" % (name, ", ".join(keys)))
+        return {}
+    _unknown(errors, name, value, keys)
+    return value
+
+
+def _merge(defaults, own):
+    """A section of the defaults with a configuration's on top, key by key -
+    one level deeper for hpel, whose log, trace and text_log are sections."""
+    if not isinstance(defaults, dict) or not isinstance(own, dict):
+        return own if own is not None else defaults
+    merged = dict(defaults)
+    for key, value in own.items():
+        if isinstance(value, dict) and isinstance(defaults.get(key), dict):
+            merged[key] = _merge(defaults[key], value)
+        else:
+            merged[key] = value
+    return merged
+
+
+def _keep(errors, name, section, own, unwanted, reason):
+    """section without the keys in unwanted. One the configuration declared
+    itself is refused with reason; one it inherited is dropped quietly."""
+    kept = dict(section)
+    for key in sorted(section):
+        if key in unwanted:
+            if key in (own or {}):
+                errors.append("%s.%s %s" % (name, key, reason))
+            del kept[key]
+    return kept
+
+
+def _stream(errors, name, section, own):
+    """SystemOut.log or SystemErr.log: a StreamRedirect."""
+    section = _mapping(errors, name, section, STREAM_KEYS)
+    rollover = None
+    if "rollover" in section:
+        rollover = _choice(errors, name + ".rollover", section["rollover"], ROLLOVER)
+    # What a rollover type does not use: kept by WAS, never applied.
+    unused = ()
+    if rollover in ("TIME", "NONE"):
+        unused += ("max_size_mb",)
+    if rollover in ("SIZE", "NONE"):
+        unused += ("start_hour", "period_hours")
+    if rollover == "NONE":
+        unused += ("backups",)
+    section = _keep(errors, name, section, own, unused,
+                    "is not used by rollover %s: WAS would keep it and never apply it"
+                    % section.get("rollover"))
+    out = {}
+    if rollover:
+        out["rolloverType"] = rollover
+    if "file" in section:
+        path = _log_path(errors, name + ".file", section["file"])
+        if path:
+            out["fileName"] = path
+    if "max_size_mb" in section:
+        size = _count(errors, name + ".max_size_mb", section["max_size_mb"], 1)
+        if size is not None:
+            out["rolloverSize"] = str(size)
+    if "backups" in section:
+        backups = _bounded(errors, name + ".backups", section["backups"], 1, 999)
+        if backups is not None:
+            out["maxNumberOfBackupFiles"] = str(backups)
+    if "start_hour" in section:
+        hour = _bounded(errors, name + ".start_hour", section["start_hour"], 1, 24)
+        if hour is not None:
+            out["baseHour"] = str(hour)
+    if "period_hours" in section:
+        period = _count(errors, name + ".period_hours", section["period_hours"], 1)
+        if period is not None:
+            out["rolloverPeriod"] = str(period)
+    if "format" in section:
+        kind = _choice(errors, name + ".format", section["format"], MESSAGE_FORMATS)
+        if kind:
+            out["messageFormatKind"] = kind
+    for key, attribute in (("format_writes", "formatWrites"),
+                           ("suppress_writes", "suppressWrites"),
+                           ("suppress_stack_trace", "suppressStackTrace")):
+        if key in section:
+            flag = _flag(errors, "%s.%s" % (name, key), section[key])
+            if flag:
+                out[attribute] = flag
+    return out
+
+
+def _repository(errors, name, section, keys):
+    """An HPEL repository - its log, its trace or its text log."""
+    section = _mapping(errors, name, section, keys)
+    out = {}
+    if "directory" in section:
+        path = _log_path(errors, name + ".directory", section["directory"])
+        if path:
+            out["dataDirectory"] = path
+    if "max_size_mb" in section:
+        if _off(section["max_size_mb"]):
+            out["purgeBySizeEnabled"] = "false"
+        else:
+            size = _count(errors, name + ".max_size_mb", section["max_size_mb"], 1)
+            if size is not None:
+                out.update(purgeBySizeEnabled="true", purgeMaxSize=str(size))
+    if "max_age" in section:
+        if _off(section["max_age"]):
+            out["purgeByTimeEnabled"] = "false"
+        else:
+            hours = _hours(errors, name + ".max_age", section["max_age"])
+            if hours is not None:
+                out.update(purgeByTimeEnabled="true", purgeMinTime=str(hours))
+    if "out_of_space" in section:
+        action = _choice(errors, name + ".out_of_space", section["out_of_space"], OUT_OF_SPACE)
+        if action:
+            out["outOfSpaceAction"] = action
+    if "buffering" in section:
+        flag = _flag(errors, name + ".buffering", section["buffering"])
+        if flag:
+            out["bufferingEnabled"] = flag
+    if "file_switch_hour" in section:
+        if _off(section["file_switch_hour"]):
+            out["fileSwitchEnabled"] = "false"
+        else:
+            hour = _bounded(errors, name + ".file_switch_hour", section["file_switch_hour"], 0, 23)
+            if hour is not None:
+                out.update(fileSwitchEnabled="true", fileSwitchTime=str(hour))
+    if "storage" in section:
+        storage = _choice(errors, name + ".storage", section["storage"], HPEL_STORAGE)
+        if storage:
+            out["storageType"] = storage
+    if "memory_buffer_mb" in section:
+        size = _count(errors, name + ".memory_buffer_mb", section["memory_buffer_mb"], 1)
+        if size is not None:
+            out["memoryBufferSize"] = str(size)
+    if "enabled" in section:
+        flag = _flag(errors, name + ".enabled", section["enabled"])
+        if flag:
+            out["enabled"] = flag
+    if "format" in section:
+        kind = _choice(errors, name + ".format", section["format"], MESSAGE_FORMATS)
+        if kind:
+            out["outputFormat"] = kind
+    if "include_trace" in section:
+        flag = _flag(errors, name + ".include_trace", section["include_trace"])
+        if flag:
+            out["includeTrace"] = flag
+    return out
+
+
+def _log_scope(errors, name, scope):
+    """(module target, kind, key) - kind is cluster, server, nodeagent or
+    nodeagents (every node agent); key identifies the scope."""
+    if not isinstance(scope, dict) or not scope:
+        errors.append("%s.scope is required: {cluster: <name>}, {node: <node>, server: "
+                      "<server>} or {nodeagent: <node> | '*'}" % name)
+        return None
+    keys = sorted(scope)
+    if keys == ["cluster"]:
+        return {"cluster": str(scope["cluster"])}, "cluster", "cluster:%s" % scope["cluster"]
+    if keys == ["node", "server"]:
+        if str(scope["server"]) == "nodeagent":
+            errors.append("%s.scope: a node agent is {nodeagent: %s}" % (name, scope["node"]))
+            return None
+        target = {"node": str(scope["node"]), "server": str(scope["server"])}
+        return target, "server", "%s/%s" % (target["node"], target["server"])
+    if keys == ["nodeagent"]:
+        node = str(scope["nodeagent"])
+        if node == "*":
+            return {"nodeagent": "*"}, "nodeagents", "nodeagent:*"
+        return {"nodeagent": node}, "nodeagent", "%s/nodeagent" % node
+    errors.append("%s.scope %r is none of {cluster}, {node, server}, {nodeagent}" % (name, scope))
+    return None
+
+
+def _per_server(errors, name, kind, path):
+    """A file or directory that several servers of the scope would share."""
+    if kind == "cluster" and "{server}" not in path and "${" not in path:
+        errors.append("%s %r would be one file for every member of the cluster: put "
+                      "{server} in it, or a WAS variable such as ${SERVER_LOG_ROOT}"
+                      % (name, path))
+    if kind == "nodeagents" and "{node}" not in path and "${" not in path:
+        errors.append("%s %r would be one file for every node agent, all named "
+                      "nodeagent: put {node} in it, or a WAS variable such as "
+                      "${SERVER_LOG_ROOT}" % (name, path))
+
+
+def _log_configuration(errors, warnings, name, kind, config, defaults):
+    """The components and process environment of one configuration."""
+    own = config
+    mode = config.get("mode", defaults.get("mode"))
+    if mode not in LOG_MODES:
+        errors.append("%s.mode is %r: declare basic or hpel, here or in "
+                      "log_management_defaults" % (name, mode))
+        return None
+    sections = {}
+    for key in LOG_SECTIONS + ("message_filter",):
+        if key in own or key in defaults:
+            sections[key] = _merge(defaults.get(key), own.get(key))
+    for key in sorted(sections):
+        needs = LOG_MODE_ONLY.get(key)
+        if needs and needs != mode:
+            if key in own:
+                errors.append("%s.%s belongs to mode %s, and mode is %s: WAS would keep "
+                              "it and never use it" % (name, key, needs, mode))
+            del sections[key]
 
     components = {}
-    spec = _trace_spec(errors, warnings, lg["trace_spec"]) if lg.get("trace_spec") else None
     if mode == "hpel":
         components["HighPerformanceExtensibleLogging"] = {"enable": "true"}
         components["RASLoggingService"] = {"enable": "false"}
-        if spec:
-            components["HighPerformanceExtensibleLogging"]["startupTraceSpec"] = spec
-        log, trace = {}, {}
-        if lg.get("repository_root"):
-            root = _absolute(errors, "logging.repository_root", lg["repository_root"])
-            if root:
-                log["dataDirectory"] = trace["dataDirectory"] = "%s/{node}/{server}" % root
-        if "log_max_size" in lg:
-            size = _count(errors, "logging.log_max_size", lg["log_max_size"], 1)
-            if size is not None:
-                log.update(purgeBySizeEnabled="true", purgeMaxSize=str(size))
-        if "log_max_age" in lg:
-            hours = _hours(errors, "logging.log_max_age", lg["log_max_age"])
-            if hours is not None:
-                log.update(purgeByTimeEnabled="true", purgeMinTime=str(hours))
-        if "trace_max_size" in lg:
-            size = _count(errors, "logging.trace_max_size", lg["trace_max_size"], 1)
-            if size is not None:
-                trace.update(purgeBySizeEnabled="true", purgeMaxSize=str(size))
-        if log:
-            components["HPELLog"] = log
-        if trace:
-            components["HPELTrace"] = trace
-        if "text_log" in lg:
-            text = _flag(errors, "logging.text_log", lg["text_log"])
-            if text:
-                components["HPELTextLog"] = {"enabled": text}
     else:
         components["HighPerformanceExtensibleLogging"] = {"enable": "false"}
         components["RASLoggingService"] = {"enable": "true"}
-        if spec:
+
+    # The trace, in both modes - where it is written is the mode's.
+    trace = _mapping(errors, name + ".trace", sections.get("trace"), TRACE_KEYS)
+    if mode == "hpel":
+        trace = _keep(errors, name + ".trace", trace, own.get("trace"), TRACE_BASIC_ONLY,
+                      "is a setting of the basic trace; in hpel mode, the trace is "
+                      "set under hpel.trace")
+    if trace.get("spec"):
+        spec = _trace_spec(errors, warnings, name + ".trace.spec", trace["spec"])
+        if mode == "hpel":
+            components["HighPerformanceExtensibleLogging"]["startupTraceSpec"] = spec
+        else:
             components["TraceService"] = {"startupTraceSpecification": spec}
-        trace_log = {}
-        if "trace_file_size" in lg:
-            size = _count(errors, "logging.trace_file_size", lg["trace_file_size"], 1)
+    if mode == "basic":
+        service = components.setdefault("TraceService", {})
+        if "output" in trace:
+            output = _choice(errors, name + ".trace.output", trace["output"], TRACE_OUTPUTS)
+            if output:
+                service["traceOutputType"] = output
+        if "format" in trace:
+            kind_ = _choice(errors, name + ".trace.format", trace["format"], TRACE_FORMATS)
+            if kind_:
+                service["traceFormat"] = kind_
+        if "memory_buffer" in trace:
+            size = _count(errors, name + ".trace.memory_buffer", trace["memory_buffer"], 1)
             if size is not None:
-                trace_log["rolloverSize"] = str(size)
-        if "trace_backups" in lg:
-            backups = _count(errors, "logging.trace_backups", lg["trace_backups"], 1)
+                service["memoryBufferSize"] = str(size)
+        if not service:
+            del components["TraceService"]
+        log = {}
+        if "file" in trace:
+            path = _log_path(errors, name + ".trace.file", trace["file"])
+            if path:
+                _per_server(errors, name + ".trace.file", kind, path)
+                log["fileName"] = path
+        if "max_size_mb" in trace:
+            size = _count(errors, name + ".trace.max_size_mb", trace["max_size_mb"], 1)
+            if size is not None:
+                log["rolloverSize"] = str(size)
+        if "backups" in trace:
+            backups = _bounded(errors, name + ".trace.backups", trace["backups"], 1, 999)
             if backups is not None:
-                trace_log["maxNumberOfBackupFiles"] = str(backups)
-        if trace_log:
-            components["TraceLog"] = trace_log
-    return {"settings": {"components": components}, "errors": errors, "warnings": warnings}
+                log["maxNumberOfBackupFiles"] = str(backups)
+        if log:
+            components["TraceLog"] = log
+
+    # SystemOut.log and SystemErr.log, of the basic mode.
+    for key, component in (("system_out", "SystemOut"), ("system_err", "SystemErr")):
+        if key in sections:
+            stream = _stream(errors, "%s.%s" % (name, key), sections[key], own.get(key))
+            if stream.get("fileName"):
+                _per_server(errors, "%s.%s.file" % (name, key), kind, stream["fileName"])
+            if stream:
+                components[component] = stream
+
+    if "message_filter" in sections:
+        level = _choice(errors, name + ".message_filter", sections["message_filter"],
+                        MESSAGE_FILTERS)
+        if level:
+            components["RASLoggingService"]["messageFilterLevel"] = level
+
+    # activity.log, the service log of the basic mode.
+    if "service_log" in sections:
+        section = _mapping(errors, name + ".service_log", sections["service_log"],
+                           SERVICE_LOG_KEYS)
+        service_log = {}
+        if "enabled" in section:
+            flag = _flag(errors, name + ".service_log.enabled", section["enabled"])
+            if flag:
+                service_log["enabled"] = flag
+        if "file" in section:
+            path = _log_path(errors, name + ".service_log.file", section["file"])
+            if path:
+                service_log["name"] = path
+        if "max_size_mb" in section:
+            size = _count(errors, name + ".service_log.max_size_mb", section["max_size_mb"], 1)
+            if size is not None:
+                service_log["size"] = str(size)
+        if service_log:
+            components["ServiceLog"] = service_log
+
+    # native_stdout.log and native_stderr.log, in both modes. WAS never
+    # rotates them: what writes there is the process, not the JVM's logging.
+    if "native_logs" in sections:
+        section = _mapping(errors, name + ".native_logs", sections["native_logs"],
+                           NATIVE_LOG_KEYS)
+        native = {}
+        for key, attribute in (("stdout", "stdoutFilename"), ("stderr", "stderrFilename")):
+            if key in section:
+                path = _log_path(errors, "%s.native_logs.%s" % (name, key), section[key])
+                if path:
+                    _per_server(errors, "%s.native_logs.%s" % (name, key), kind, path)
+                    native[attribute] = path
+        if native:
+            components["OutputRedirect"] = native
+
+    # The HPEL repositories.
+    if "hpel" in sections:
+        section = _mapping(errors, name + ".hpel", sections["hpel"], HPEL_KEYS)
+        for key, component, keys in (("log", "HPELLog", HPEL_REPOSITORY_KEYS),
+                                     ("trace", "HPELTrace", HPEL_TRACE_KEYS),
+                                     ("text_log", "HPELTextLog", HPEL_TEXT_KEYS)):
+            if key in section:
+                repository = _repository(errors, "%s.hpel.%s" % (name, key),
+                                         section[key], keys)
+                if repository.get("dataDirectory"):
+                    _per_server(errors, "%s.hpel.%s.directory" % (name, key), kind,
+                                repository["dataDirectory"])
+                if repository:
+                    components[component] = repository
+
+    # Where the JVM writes its javacores, heap dumps and system dumps.
+    process_env = {}
+    dump_dirs = []
+    if "dumps" in sections:
+        section = _mapping(errors, name + ".dumps", sections["dumps"], DUMP_KEYS)
+        for key, variable in DUMP_VARIABLES:
+            value = section.get(key, section.get("directory"))
+            if value:
+                path = _log_path(errors, "%s.dumps.%s" % (name, key), value)
+                if path:
+                    process_env[variable] = path
+                    if path not in dump_dirs:
+                        dump_dirs.append(path)
+        for path in dump_dirs:
+            if path.startswith("${"):
+                warnings.append("%s.dumps %s is under a WAS variable: the directory "
+                                "is not created by this role, and the JVM writes "
+                                "elsewhere while it does not exist" % (name, path))
+
+    return {"components": components, "process_env": process_env,
+            "dump_dirs": [p for p in dump_dirs if p.startswith("/")]}
+
+
+def log_management_plan(configs, defaults=None):
+    """Every log configuration of the site, as was_server_settings calls.
+
+    configs is log_management, a list; defaults is log_management_defaults,
+    under each of them. Returns {"configs": [{name, target, settings,
+    dump_dirs}], "errors": [...], "warnings": [...]}.
+    """
+    errors = []
+    warnings = []
+    defaults = defaults or {}
+    if not isinstance(defaults, dict):
+        errors.append("log_management_defaults is a mapping")
+        defaults = {}
+    for key in ("name", "scope"):
+        if key in defaults:
+            errors.append("log_management_defaults.%s: a default has no scope of its "
+                          "own - it applies under every configuration" % key)
+    _unknown(errors, "log_management_defaults", defaults, LOG_KEYS)
+    if configs in (None, "", {}):
+        configs = []
+    if not isinstance(configs, list):
+        errors.append("log_management is a list of configurations, one per scope")
+        configs = []
+
+    planned = []
+    seen = {}
+    for index, config in enumerate(configs):
+        if not isinstance(config, dict):
+            errors.append("log_management[%d] is not a mapping" % index)
+            continue
+        name = str(config.get("name") or "log_management[%d]" % index)
+        _unknown(errors, name, config, LOG_KEYS)
+        scope = _log_scope(errors, name, config.get("scope"))
+        if scope is None:
+            continue
+        target, kind, key = scope
+        if key in seen:
+            errors.append("%s and %s both configure %s: one configuration per scope"
+                          % (seen[key], name, key))
+            continue
+        seen[key] = name
+        rendered = _log_configuration(errors, warnings, name, kind, config, defaults)
+        if rendered is None:
+            continue
+        settings = {"components": rendered["components"]}
+        if rendered["process_env"]:
+            settings["process_env"] = rendered["process_env"]
+        planned.append({"name": name, "kind": kind, "key": key, "target": target,
+                        "settings": settings, "dump_dirs": rendered["dump_dirs"]})
+
+    # The most precise scope wins: a server of its own leaves its cluster's
+    # configuration, a node agent of its own leaves every node agent's.
+    servers = sorted(p["key"] for p in planned if p["kind"] == "server")
+    nodeagents = sorted(p["key"] for p in planned if p["kind"] == "nodeagent")
+    for entry in planned:
+        if entry["kind"] == "cluster" and servers:
+            entry["target"]["exclude"] = servers
+        if entry["kind"] == "nodeagents" and nodeagents:
+            entry["target"]["exclude"] = nodeagents
+    return {"configs": planned, "errors": errors, "warnings": warnings}
 
 
 # ---------------------------------------------------------------------------
@@ -1301,7 +1712,7 @@ class FilterModule(object):
             "jms_groups": jms_groups,
             "jpa_settings": jpa_settings,
             "library_groups": library_groups,
-            "logging_settings": logging_settings,
+            "log_management_plan": log_management_plan,
             "pmi_settings": pmi_settings,
             "policy_set_settings": policy_set_settings,
             "security_settings": security_settings,

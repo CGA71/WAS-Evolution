@@ -197,9 +197,17 @@ STEPS=(
   "WAS AIX - 19. Global security and user registry|$COL/traditional_security.yml|config_dmgr_hosts: dmgr"
   "WAS AIX - 20. Web services policy sets|$COL/traditional_policy_sets.yml|config_dmgr_hosts: dmgr"
   "WAS AIX - 21. Dynamic cache|$COL/traditional_dynamic_cache.yml|config_dmgr_hosts: dmgr"
-  "WAS AIX - 22. Logging, trace and HPEL|$COL/traditional_logging.yml|config_dmgr_hosts: dmgr"
+  "WAS AIX - 22. Log management: logs, rotation, HPEL, dumps|$COL/traditional_log_management.yml|config_dmgr_hosts: dmgr"
   "WAS AIX - 23. PMI|$COL/traditional_pmi.yml|config_dmgr_hosts: dmgr"
   "WAS AIX - 24. Log root of the nodes|$COL/traditional_log_root.yml|config_dmgr_hosts: dmgr"
+)
+
+# Templates of their own, NOT wired into the install workflow: operations, not
+# steps of a build. The purge of the javacores and dumps is meant to be
+# scheduled in AWX (Schedules, on the template) - the schedule's extra
+# variables give it was_environment, as a launch would.
+STANDALONE=(
+  "WAS AIX - Log cleanup: javacores and dumps|$COL/traditional_log_cleanup.yml|"
 )
 
 # ---------------------------------------------------------------------------
@@ -293,7 +301,9 @@ fi
 say "Job templates"
 
 JT_IDS=()
-for step in "${STEPS[@]}"; do
+step_index=0
+for step in "${STEPS[@]}" "${STANDALONE[@]}"; do
+    step_index=$((step_index + 1))
     name="${step%%|*}"
     rest="${step#*|}"
     playbook="${rest%%|*}"
@@ -351,7 +361,10 @@ print(d["id"])')"
         api POST "/job_templates/$jt_id/credentials/" \
             -d "{\"id\": $WAS_CRED_ID}" >/dev/null || true
     fi
-    JT_IDS+=("$jt_id")
+    # Only the build steps go into the workflow.
+    if [ "$step_index" -le "${#STEPS[@]}" ]; then
+        JT_IDS+=("$jt_id")
+    fi
 done
 
 # ---------------------------------------------------------------------------

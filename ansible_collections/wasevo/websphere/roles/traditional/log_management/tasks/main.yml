@@ -1,0 +1,91 @@
+---
+# Every log configuration of the site, on the deployment manager.
+#
+# The configurations are translated by plugins/filter/traditional.py
+# (log_management_plan) and applied by traditional.config's
+# server_settings.yml - one wsadmin session per configuration, every server
+# of its scope read from the cell.
+#
+# Runs as the WAS account: the play becomes it (sudo su - was), wsadmin with it.
+#
+# REPLAYABLE ON ITS OWN. Resolves the model, stages the driver, checks its own
+# preconditions. Publishes, for tasks/dump_dirs.yml on the nodes, the dump
+# directories each node must have: log_management_dump_dirs.
+
+- name: Resolve the model and the names
+  ansible.builtin.include_role:
+    name: wasevo.websphere.model
+  tags: [log_management, always]
+
+- name: Resolve and validate the topology
+  ansible.builtin.include_role:
+    name: wasevo.websphere.model
+    tasks_from: topology.yml
+  tags: [log_management, always]
+
+- name: Nothing declared, nothing to do
+  ansible.builtin.debug:
+    msg: >-
+      log_management declares no configuration - see
+      roles/traditional/log_management/defaults/main.yml for the shape.
+  when: log_management | default([], true) | length == 0
+  tags: [log_management]
+
+- name: Apply the log configurations
+  when: log_management | default([], true) | length > 0
+  tags: [log_management]
+  block:
+
+    - name: Translate every configuration into WAS settings
+      ansible.builtin.set_fact:
+        log_management_render: >-
+          {{ log_management | wasevo.websphere.log_management_plan(log_management_defaults) }}
+
+    - name: Every configuration must be one WAS applies as declared
+      ansible.builtin.assert:
+        that:
+          - log_management_render.errors | length == 0
+        fail_msg: >-
+          {{ log_management_render.errors | length }} problem(s) in log_management:
+          {{ log_management_render.errors | join(' | ') }}
+        success_msg: >-
+          {{ log_management_render.configs | length }} configuration(s):
+          {{ log_management_render.configs | map(attribute='name') | join(', ') }}
+
+    - name: What deserves a look but does not stop the run
+      ansible.builtin.debug:
+        msg: "{{ log_management_render.warnings }}"
+      when: log_management_render.warnings | length > 0
+
+    - name: Start from nothing applied
+      ansible.builtin.set_fact:
+        log_management_servers: {}
+        log_management_restart: []
+
+    - name: Apply each configuration to its scope
+      ansible.builtin.include_tasks: apply.yml
+      loop: "{{ log_management_render.configs }}"
+      loop_control:
+        loop_var: log_config
+        label: "{{ log_config.name }}"
+
+    # Every absolute dump directory, per node, as each server resolved it -
+    # tasks/dump_dirs.yml creates them on the node, where the JVM writes.
+    - name: The dump directories each node needs
+      ansible.builtin.set_fact:
+        log_management_dump_dirs: >-
+          {%- set out = [] -%}
+          {%- for key, entry in log_management_servers.items() -%}
+          {%-   for value in (entry.process_env | default({})).values() -%}
+          {%-     if value is string and value.startswith('/') -%}
+          {%-       set _ = out.append({'node': key.split('/')[0], 'path': value}) -%}
+          {%-     endif -%}
+          {%-   endfor -%}
+          {%- endfor -%}{{ out | unique | list }}
+
+    - name: Summary
+      ansible.builtin.debug:
+        msg:
+          - "servers configured : {{ log_management_servers | length }}"
+          - "restart needed     : {{ log_management_restart | unique | join(', ') | default('none', true) }}"
+          - "dump directories   : {{ log_management_dump_dirs | length }}, created on the nodes next"

@@ -1,0 +1,100 @@
+---
+# The purge of the javacores, heap dumps and system dumps on one host of the
+# cell - see log_cleanup in defaults/main.yml. As the WAS account (the play
+# becomes it): it owns what the JVMs write, and nothing else is touched.
+#
+# The profile root is read at its top level only; the log root and the extra
+# paths recursively. In check mode the files are listed and none is removed.
+
+- name: Resolve the model and the names
+  ansible.builtin.include_role:
+    name: wasevo.websphere.model
+  tags: [log_cleanup, always]
+
+- name: The purge declared
+  ansible.builtin.set_fact:
+    _cleanup: "{{ log_cleanup }}"
+    _cleanup_patterns: >-
+      {{ (log_cleanup.patterns | default([])) + (log_cleanup.extra_patterns | default([])) }}
+    _cleanup_log_root: >-
+      {{ was_log_root | default('', true) or (was_profile_path ~ '/logs') }}
+  tags: [log_cleanup]
+
+- name: The directories to read
+  ansible.builtin.set_fact:
+    _cleanup_flat: "{{ [was_profile_path] if (_cleanup.profile_root | default(true) | bool) else [] }}"
+    _cleanup_deep: >-
+      {{ (([_cleanup_log_root] if (_cleanup.log_root | default(true) | bool) else [])
+          + (_cleanup.paths | default([]))) | unique | list }}
+  tags: [log_cleanup]
+
+# Nothing outside a WAS tree by mistake: a system directory, a relative path,
+# a pattern that matches every file.
+- name: The purge must be one that removes dumps, and only dumps
+  ansible.builtin.assert:
+    that:
+      - (_cleanup.older_than_days | int) >= 1
+      - _cleanup_patterns | length > 0
+      - _cleanup_patterns | select('match', '^\*(\.\*)?$') | list | length == 0
+      - (_cleanup_flat + _cleanup_deep) | reject('match', '^/[^/]+/.+') | list | length == 0
+    fail_msg: >-
+      log_cleanup: older_than_days {{ _cleanup.older_than_days }} must be 1 or
+      more; patterns {{ _cleanup_patterns }} must not be empty nor match every
+      file; every directory must be absolute and at least two levels deep -
+      {{ (_cleanup_flat + _cleanup_deep) | reject('match', '^/[^/]+/.+') | list }}
+      is not.
+    success_msg: >-
+      {{ _cleanup_patterns | join(' ') }} older than {{ _cleanup.older_than_days }}
+      day(s), in {{ (_cleanup_flat + _cleanup_deep) | join(', ') }}
+  tags: [log_cleanup]
+
+- name: Find them at the top of the profile
+  ansible.builtin.find:
+    paths: "{{ _cleanup_flat }}"
+    patterns: "{{ _cleanup_patterns }}"
+    age: "{{ _cleanup.older_than_days }}d"
+    file_type: file
+    recurse: false
+  register: _cleanup_found_flat
+  when: _cleanup_flat | length > 0
+  tags: [log_cleanup]
+
+- name: Find them under the logs
+  ansible.builtin.find:
+    paths: "{{ _cleanup_deep }}"
+    patterns: "{{ _cleanup_patterns }}"
+    age: "{{ _cleanup.older_than_days }}d"
+    file_type: file
+    recurse: true
+  register: _cleanup_found_deep
+  when: _cleanup_deep | length > 0
+  tags: [log_cleanup]
+
+- name: What is to go
+  ansible.builtin.set_fact:
+    _cleanup_files: >-
+      {{ ((_cleanup_found_flat.files | default([])) + (_cleanup_found_deep.files | default([])))
+         | unique(attribute='path') | list }}
+  tags: [log_cleanup]
+
+- name: Remove them
+  ansible.builtin.file:
+    path: "{{ item.path }}"
+    state: absent
+  loop: "{{ _cleanup_files }}"
+  loop_control:
+    label: "{{ item.path }} ({{ (item.size / 1048576) | round(1) }} MB)"
+  tags: [log_cleanup]
+
+- name: Report
+  ansible.builtin.debug:
+    msg:
+      - "host        : {{ inventory_hostname }}"
+      - "{{ 'would remove' if ansible_check_mode else 'removed     ' }}: {{ _cleanup_files | length }} file(s),
+         {{ ((_cleanup_files | map(attribute='size') | sum) / 1048576) | round(1) }} MB"
+      - "unreadable  : {{ _skipped | join(', ') | default('none', true) }}"
+  vars:
+    _skipped: >-
+      {{ ((_cleanup_found_flat.skipped_paths | default({}))
+          | combine(_cleanup_found_deep.skipped_paths | default({}))) | list }}
+  tags: [log_cleanup]
