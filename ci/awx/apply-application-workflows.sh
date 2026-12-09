@@ -39,8 +39,6 @@ API="${AWX_API:-https://awx.example.internal/api/v2}"
 AWX_USER="${AWX_USER:-admin}"
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_CELL_INVENTORY:-WAS AIX}"
-MACHINE_CRED="${AWX_MACHINE_CRED:-ServeurAIX (ansible)}"
-WAS_CRED_TYPE="${AWX_WAS_CRED_TYPE:-WAS administrative user}"
 DEPLOY_WF="${AWX_APP_DEPLOY_WORKFLOW:-WAS AIX - Application: deploy}"
 DECOM_WF="${AWX_APP_DECOM_WORKFLOW:-WAS AIX - Application: decommission}"
 COL=ansible_collections/wasevo/websphere/playbooks
@@ -157,16 +155,6 @@ PROJECT_ID="$(id_of projects "$PROJECT")"
 [ -n "$PROJECT_ID" ] || die "no project named \"$PROJECT\""
 INV_ID="$(id_of inventories "$INVENTORY")"
 [ -n "$INV_ID" ] || die "no inventory named \"$INVENTORY\" - run apply-cell-workflow.sh first"
-MACHINE_CRED_ID="$(id_of credentials "$MACHINE_CRED")"
-[ -n "$MACHINE_CRED_ID" ] || die "no credential named \"$MACHINE_CRED\""
-CT_ID="$(id_of credential_types "$WAS_CRED_TYPE")"
-WAS_CRED_ID=""
-if [ -n "$CT_ID" ]; then
-    WAS_CRED_ID="$(api GET "/credentials/?credential_type=$CT_ID" | py 'import sys,json
-d=json.load(sys.stdin)
-print(d["results"][0]["id"] if d.get("count") else "")')"
-fi
-[ -n "$WAS_CRED_ID" ] || note "no \"$WAS_CRED_TYPE\" credential yet - every template will ask for one at launch"
 EE_ID="$(api GET "/job_templates/?page_size=200" | py 'import sys,json
 for t in json.load(sys.stdin)["results"]:
     if t.get("execution_environment"):
@@ -182,23 +170,20 @@ for _ in $(seq 1 60); do
 done
 ok "project updated"
 
-# One job template: the machine credential, the WAS credential when it exists,
+# One job template: credentials are picked at launch,
 # Job type selectable - a check run is how a step is rehearsed.
 template() {
     local name="$1" playbook="$2" extra="$3" jt
     py 'import json,sys
-name, playbook, extra, inv, proj, ee, ask = sys.argv[1:8]
+name, playbook, extra, inv, proj, ee = sys.argv[1:7]
 b = {"name": name, "job_type": "run", "inventory": int(inv), "project": int(proj),
      "playbook": playbook, "execution_environment": int(ee),
      "become_enabled": False, "verbosity": 1, "timeout": 5400,
      "ask_job_type_on_launch": True, "ask_variables_on_launch": True,
-     "ask_credential_on_launch": ask == "true"}
+     "ask_credential_on_launch": True}
 b["extra_vars"] = ("---\n%s\n" % extra.strip()) if extra.strip() else ""
-print(json.dumps(b))' "$name" "$playbook" "$extra" "$INV_ID" "$PROJECT_ID" "$EE_ID" \
-        "$([ -z "$WAS_CRED_ID" ] && echo true || echo false)" > "$BODY"
+print(json.dumps(b))' "$name" "$playbook" "$extra" "$INV_ID" "$PROJECT_ID" "$EE_ID" > "$BODY"
     jt="$(upsert job_templates "$name")"
-    api POST "/job_templates/$jt/credentials/" -d "{\"id\": $MACHINE_CRED_ID}" >/dev/null || true
-    [ -z "$WAS_CRED_ID" ] || api POST "/job_templates/$jt/credentials/" -d "{\"id\": $WAS_CRED_ID}" >/dev/null || true
     printf '%s' "$jt"
 }
 

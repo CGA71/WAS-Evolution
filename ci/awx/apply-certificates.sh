@@ -25,10 +25,8 @@
 # is traditional_certificate_renewal.yml is a renewal. The names below are only
 # what an operator reads.
 #
-# WHAT IT DOES NOT DO. It creates no credential carrying a secret. The WAS
-# administrative credential of each organisation is typed into AWX by a human,
-# with the type apply-templates.sh creates; this script attaches it when it
-# exists.
+# WHAT IT DOES NOT DO. It creates and attaches no credential: they are picked
+# at launch.
 
 set -euo pipefail
 
@@ -38,8 +36,6 @@ ORGANIZATION="${AWX_ORGANIZATION:-Default}"
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_INVENTORY:-}"
 PORTAL_INVENTORY="${AWX_PORTAL_INVENTORY:-}"
-MACHINE_CRED="${AWX_MACHINE_CRED:-ServeurAIX (ansible)}"
-WAS_CRED_TYPE="${AWX_WAS_CRED_TYPE:-WAS administrative user}"
 # Only for an inventory that declares no environment group, like inventories/aix: the
 # deployment manager group to run on. A client inventory leaves it empty and
 # the portal passes the cell's was_environment at launch.
@@ -156,8 +152,6 @@ fi
 
 PROJECT_ID="$(id_of projects "$PROJECT")"
 [ -n "$PROJECT_ID" ] || die "no project named \"$PROJECT\""
-MACHINE_CRED_ID="$(id_of credentials "$MACHINE_CRED")"
-[ -n "$MACHINE_CRED_ID" ] || die "no credential named \"$MACHINE_CRED\""
 
 # Same Execution Environment as the templates already there: whoever set up AWX
 # decided it, not this script.
@@ -166,16 +160,7 @@ for t in json.load(sys.stdin)["results"]:
     if t.get("execution_environment"):
         print(t["execution_environment"]); break')"
 [ -n "$EE_ID" ] || die "could not work out which Execution Environment to use"
-ok "project $PROJECT_ID, machine credential $MACHINE_CRED_ID, execution environment $EE_ID"
-
-# The organisation's WAS administrator, if a human has created it yet.
-CT_ID="$(id_of credential_types "$WAS_CRED_TYPE")"
-WAS_CRED_ID=""
-if [ -n "$CT_ID" ]; then
-    WAS_CRED_ID="$(api GET "/credentials/?credential_type=$CT_ID&organization=$ORG_ID" | py 'import sys,json
-d=json.load(sys.stdin)
-print(d["results"][0]["id"] if d.get("count") else "")')"
-fi
+ok "project $PROJECT_ID, execution environment $EE_ID"
 
 # Create or patch one template; prints its id.
 apply_jt() {
@@ -213,7 +198,6 @@ print(json.dumps(body))' "$name" "$playbook" "$inv_id" "$PROJECT_ID" "$EE_ID" "$
         jt_id="$(api POST "/job_templates/" -d "$body" | new_id)" || die "could not create \"$name\""
         ok "created  $name (id $jt_id)" >&2
     fi
-    api POST "/job_templates/$jt_id/credentials/" -d "{\"id\": $MACHINE_CRED_ID}" >/dev/null || true
     printf '%s' "$jt_id"
 }
 
@@ -229,16 +213,6 @@ if [ -n "$INVENTORY" ]; then
 
     INV_JT="$(apply_jt "Certificates - inventory" "$COL/traditional_certificates.yml" "$INV_ID" "$EXTRA" yes)"
     REN_JT="$(apply_jt "Certificates - renew" "$COL/traditional_certificate_renewal.yml" "$INV_ID" "$EXTRA" yes)"
-
-    if [ -n "$WAS_CRED_ID" ]; then
-        for jt in "$INV_JT" "$REN_JT"; do
-            api POST "/job_templates/$jt/credentials/" -d "{\"id\": $WAS_CRED_ID}" >/dev/null || true
-        done
-        ok "WAS administrative credential $WAS_CRED_ID attached"
-    else
-        note "no \"$WAS_CRED_TYPE\" credential in \"$ORGANIZATION\" yet: create it,"
-        note "then re-run this script to attach it (until then: pick it at launch)"
-    fi
 
     # Daily, so the portal is never older than a day even if nobody opens it.
     say "Schedule"

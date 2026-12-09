@@ -13,14 +13,9 @@
 # are appended to the same workflow by apply-templates.sh.
 #
 # NOTHING SECRET. This script declares the inventory, the templates and the
-# workflow - configuration only. Made by hand, in AWX, once:
+# workflow - configuration only. No credential is attached: the templates
+# ask for them at launch. Made by hand, in AWX, once:
 #
-#   Machine credential   "ServeurAIX (ansible)": the SSH key of the WAS account
-#                        on ServeurAIX (its username is the connecting account).
-#   WAS credential       of the type apply-templates.sh creates, "WAS
-#                        administrative user": the console user and password.
-#                        Attached here when it exists; until then the
-#                        templates that need it ask for it at launch.
 #   Inventory            "WAS AIX", sourced from inventories/aix/hosts.yml by
 #                        this script.
 #   Survey               environment, channel, topology, names, by
@@ -35,8 +30,6 @@ WORKFLOW="${AWX_CELL_WORKFLOW:-WAS AIX - cell on ServeurAIX}"
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_CELL_INVENTORY:-WAS AIX}"
 INVENTORY_FILE="inventories/aix/hosts.yml"
-MACHINE_CRED="${AWX_MACHINE_CRED:-ServeurAIX (ansible)}"
-WAS_CRED_TYPE="${AWX_WAS_CRED_TYPE:-WAS administrative user}"
 COL=ansible_collections/wasevo/websphere/playbooks
 
 say() { printf '\n== %s\n' "$*"; }
@@ -141,19 +134,6 @@ api GET /ping/ >/dev/null || die "cannot reach $API"
 ORG_ID="$(api GET "/organizations/" | py 'import sys,json;print(json.load(sys.stdin)["results"][0]["id"])')"
 PROJECT_ID="$(id_of projects "$PROJECT")"
 [ -n "$PROJECT_ID" ] || die "no project named \"$PROJECT\""
-MACHINE_CRED_ID="$(id_of credentials "$MACHINE_CRED")"
-[ -n "$MACHINE_CRED_ID" ] || die "no credential named \"$MACHINE_CRED\""
-# The WAS administrative credential, when its type and one credential of it
-# exist. Neither is made here: the type by apply-templates.sh, the credential
-# by a human, because it holds a password.
-CT_ID="$(id_of credential_types "$WAS_CRED_TYPE")"
-WAS_CRED_ID=""
-if [ -n "$CT_ID" ]; then
-    WAS_CRED_ID="$(api GET "/credentials/?credential_type=$CT_ID" | py 'import sys,json
-d=json.load(sys.stdin)
-print(d["results"][0]["id"] if d.get("count") else "")')"
-fi
-[ -n "$WAS_CRED_ID" ] || note "no \"$WAS_CRED_TYPE\" credential yet - the profile, cluster and start jobs will ask for one at launch"
 EE_ID="$(api GET "/job_templates/?page_size=200" | py 'import sys,json
 for t in json.load(sys.stdin)["results"]:
     if t.get("execution_environment"):
@@ -187,7 +167,7 @@ say "Job templates"
 # ---------------------------------------------------------------------------
 # name | playbook | needs the WAS credential | extra vars
 #
-# Every job runs on ServeurAIX with the machine credential, become on: the
+# Every job runs on ServeurAIX, become on: the
 # roles ask for root (sudo, from the AIX Toolbox) only on the tasks that need
 # it. lab_hosts and profile_hosts point the install and profile playbooks at
 # the installation entry; config_dmgr_hosts lets the plays that act on the
@@ -225,21 +205,16 @@ JT_IDS=()
 for step in "${STEPS[@]}" "${STANDALONE[@]}"; do
     IFS='|' read -r name playbook needs_was extra <<<"$step"
     py 'import json,sys
-name, playbook, ask_cred, extra, inv, proj, ee = sys.argv[1:8]
+name, playbook, extra, inv, proj, ee = sys.argv[1:7]
 b = {"name": name, "job_type": "run", "inventory": int(inv), "project": int(proj),
      "playbook": playbook, "execution_environment": int(ee),
      "become_enabled": True, "verbosity": 1, "timeout": 5400,
      "ask_job_type_on_launch": True, "ask_variables_on_launch": True,
-     "ask_credential_on_launch": ask_cred == "true"}
+     "ask_credential_on_launch": True}
 b["extra_vars"] = ("---\n%s\n" % extra.strip()) if extra.strip() else ""
 print(json.dumps(b))' "$name" "$playbook" \
-        "$([ "$needs_was" = "was" ] && [ -z "$WAS_CRED_ID" ] && echo true || echo false)" \
         "$extra" "$INV_ID" "$PROJECT_ID" "$EE_ID" > "$BODY"
     jt="$(upsert job_templates "$name")"
-    api POST "/job_templates/$jt/credentials/" -d "{\"id\": $MACHINE_CRED_ID}" >/dev/null || true
-    if [ "$needs_was" = "was" ] && [ -n "$WAS_CRED_ID" ]; then
-        api POST "/job_templates/$jt/credentials/" -d "{\"id\": $WAS_CRED_ID}" >/dev/null || true
-    fi
     # Only STEPS become workflow nodes.
     if [ "${#JT_IDS[@]}" -lt "${#STEPS[@]}" ]; then JT_IDS+=("$jt"); fi
 done

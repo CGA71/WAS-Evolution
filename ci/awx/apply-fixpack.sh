@@ -55,9 +55,6 @@ AWX_USER="${AWX_USER:-admin}"
 WORKFLOW="${AWX_BATCH_WORKFLOW:-WAS AIX - Fix pack WAS by JVM batch}"
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_CELL_INVENTORY:-WAS AIX}"
-MACHINE_CRED="${AWX_MACHINE_CRED:-ServeurAIX (ansible)}"
-WAS_CRED_TYPE="${AWX_WAS_CRED_TYPE:-WAS administrative user}"
-VAULT_CRED="${AWX_VAULT_CRED:-WAS AIX vault}"
 FIXPACK_JT="WAS AIX - 2. Fix packs: Installation Manager"
 STOP_JT="WAS AIX - JVM stop by batch"
 START_JT="WAS AIX - JVM start by batch"
@@ -157,20 +154,8 @@ PROJECT_ID="$(id_of projects "$PROJECT")"
 [ -n "$PROJECT_ID" ] || die "no project \"$PROJECT\""
 INV_ID="$(id_of inventories "$INVENTORY")"
 [ -n "$INV_ID" ] || die "no inventory \"$INVENTORY\" - run apply-cell-workflow.sh first"
-MACHINE_CRED_ID="$(id_of credentials "$MACHINE_CRED")"
-[ -n "$MACHINE_CRED_ID" ] || die "no credential \"$MACHINE_CRED\""
 FIXPACK_ID="$(id_of job_templates "$FIXPACK_JT")"
 [ -n "$FIXPACK_ID" ] || die "no template \"$FIXPACK_JT\" - run apply-cell-workflow.sh first"
-VAULT_CRED_ID="$(id_of credentials "$VAULT_CRED")"
-[ -n "$VAULT_CRED_ID" ] || note "no credential \"$VAULT_CRED\" (docs/vault.md): needed only if sudo su - asks a password"
-CT_ID="$(id_of credential_types "$WAS_CRED_TYPE")"
-WAS_CRED_ID=""
-if [ -n "$CT_ID" ]; then
-    WAS_CRED_ID="$(api GET "/credentials/?credential_type=$CT_ID" | py 'import sys,json
-d=json.load(sys.stdin)
-print(d["results"][0]["id"] if d.get("count") else "")')"
-fi
-[ -n "$WAS_CRED_ID" ] || note "no \"$WAS_CRED_TYPE\" credential: stopServer.sh relies on soap.client.props"
 EE_ID="$(api GET "/job_templates/$FIXPACK_ID/" | py 'import sys,json;print(json.load(sys.stdin).get("execution_environment") or "")')"
 
 # The project first: a template naming a playbook pushed after the project's
@@ -185,12 +170,6 @@ ok "project updated"
 # ---------------------------------------------------------------------------
 say "Job templates"
 # ---------------------------------------------------------------------------
-attach_cred() {
-    local jt="$1" cred="$2"
-    if [ -n "$cred" ]; then
-        api POST "/job_templates/$jt/credentials/" -d "{\"id\": $cred}" >/dev/null || true
-    fi
-}
 # spec: a form file, or several joined by "+" - their questions merged, in
 # that order, under the first one's name. A name without a directory is one of
 # surveys/.
@@ -218,14 +197,12 @@ name, playbook, inv, proj, ee, extra = sys.argv[1:7]
 b = {"name": name, "job_type": "run", "inventory": int(inv), "project": int(proj),
      "playbook": playbook, "become_enabled": True, "verbosity": 1, "timeout": 7200,
      "ask_job_type_on_launch": True, "ask_variables_on_launch": True,
+     "ask_credential_on_launch": True,
      "extra_vars": "---\n%s\n" % extra}
 if ee:
     b["execution_environment"] = int(ee)
 print(json.dumps(b))' "$name" "$COL/$playbook" "$INV_ID" "$PROJECT_ID" "$EE_ID" "$extra" > "$BODY"
     id="$(upsert job_templates "$name")"
-    attach_cred "$id" "$MACHINE_CRED_ID"
-    attach_cred "$id" "$VAULT_CRED_ID"
-    attach_cred "$id" "$WAS_CRED_ID"
     form "job_templates/$id" "$spec" "$name" >&2
     printf '%s' "$id"
 }
@@ -235,7 +212,6 @@ make_jt "$DMGR_JT" traditional_fixpack_dmgr.yml fixpack-target.json "fixpack_dmg
 make_jt "$IHS_JT" traditional_fixpack_ihs.yml fixpack-target.json "fixpack_ihs_hosts: was_install" >/dev/null
 make_jt "$ROLLBACK_JT" traditional_fixpack_rollback.yml fixpack-rollback.json "fixpack_hosts: was_install" >/dev/null
 make_jt "$IHS_CONTROL_JT" traditional_ihs_control.yml ihs-control.json "ihs_hosts: was_install" >/dev/null
-attach_cred "$FIXPACK_ID" "$VAULT_CRED_ID"
 
 # ---------------------------------------------------------------------------
 say "Workflow"

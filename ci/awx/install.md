@@ -49,8 +49,8 @@ AWX_INVENTORY="WAS AIX" \
 
 | # | Script | Crée | A besoin de |
 |---|---|---|---|
-| 1 | `apply-cell-workflow.sh` | inventaire `WAS AIX` et sa source, templates 0 à 8, workflow `WAS AIX - cell on ServeurAIX` ; lance aussi `apply-survey.sh` | projet, credential machine, un environnement d'exécution |
-| 2 | `apply-templates.sh` | templates de configuration 9 à 23, ajoutés au workflow ; type de credential `WAS administrative user` | étape 1 |
+| 1 | `apply-cell-workflow.sh` | inventaire `WAS AIX` et sa source, templates 0 à 8, workflow `WAS AIX - cell on ServeurAIX` ; lance aussi `apply-survey.sh` | projet, un environnement d'exécution |
+| 2 | `apply-templates.sh` | templates de configuration 9 à 23, ajoutés au workflow | étape 1 |
 | 3 | `apply-survey.sh` | formulaire du workflow et des templates, invite *Job type* (Check) | étapes 1 et 2 — à relancer après 2 pour couvrir les nouveaux templates |
 | 4 | `apply-fixpack.sh` | templates fix pack deployment manager et IHS/plugin, arrêt/démarrage des JVM par lot, workflow `WAS AIX - Fix pack WAS by JVM batch` | étape 1 (inventaire, template `WAS AIX - 2. Fix packs: Installation Manager`), projet sur `features` |
 | 5 | `apply-application-workflows.sh` | workflows `WAS AIX - Application: deploy` et `decommission`, template `Applications - portal` | étape 1 |
@@ -64,9 +64,7 @@ l'étape 1 n'a pas été faite.
 | Variable | Défaut | Script |
 |---|---|---|
 | `AWX_PROJECT` | `WAS Evolution` | tous |
-| `AWX_MACHINE_CRED` | `ServeurAIX (ansible)` | tous |
 | `AWX_CELL_INVENTORY` / `AWX_INVENTORY` | `WAS AIX` | 1, 2, 4, 5 |
-| `AWX_VAULT_CRED` | `WAS AIX vault` | 4 |
 | `AWX_APP_INVENTORY_ENVIRONMENTS` | vide | 5 — vide : pas de lecture quotidienne planifiée |
 | `AWX_WEB_MACHINE_CRED` | `AWX web front (ansible)` | 5 — absente : à rattacher à la main au template du portail |
 | `AWX_ORGANIZATION` | `Default` | 6 |
