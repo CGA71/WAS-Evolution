@@ -1,0 +1,47 @@
+---
+# IBM HTTP Server: status, stop, start or restart of its Apache instances.
+#
+# An IHS profile is an Apache instance: its own directory, its own
+# bin/apachectl, its own pid file. This role acts on the instances it is
+# given - it reads no config/<env>.yml, so a server the environment's file
+# does not declare (TEST is still empty) can be stopped and started all the
+# same. The AWX form says which.
+
+# What to do: status | stop | start | restart. status touches nothing.
+# restart is stop, then start - and never starts anything when the stop failed.
+ihs_action: status
+
+# The instance directories, one apachectl under each: a list, or one string
+# with the directories separated by commas. Empty: the form's IHS home
+# (fixpack_ihs_home, the variable the fix pack job already asks), and when
+# that is empty too, the inventory's ihs_home - the single-instance server.
+# A server with one directory per site names them here:
+#   /usr/IBM/IHS9/SITEA,/usr/IBM/IHS9/SITEB
+ihs_instances: ""
+
+# The environment answered at launch - only to guard production. Optional.
+# A PROD answer needs model_allow_production: true for anything that is not
+# status.
+was_environment: ""
+model_allow_production: false
+
+# The pid file of an instance, relative to its directory (PidFile in
+# conf/httpd.conf).
+ihs_pid_file: logs/httpd.pid
+
+# Seconds apachectl -k stop gets before the instance is killed - its workers
+# then the parent, SIGTERM then SIGKILL after ihs_kill_grace - and seconds an
+# instance gets to start. The same names, and the same values, as the fix
+# pack's role (ihs_fixpack): one script serves both.
+ihs_stop_timeout: 60
+ihs_kill_grace: 15
+ihs_start_timeout: 60
+
+# Who stops and starts the instances: the owner of the Apache PARENT process.
+# Usually root - it binds the ports, then hands its workers to the User of
+# httpd.conf - and then only root can signal it. The AIX inventory sets root
+# (inventories/aix/group_vars/was_servers.yml).
+ihs_control_become_as: was
+
+# Where the control script is put on the server - the fix pack's too.
+ihs_control_script: "{{ was_data_base_dir }}/ihs_control.sh"

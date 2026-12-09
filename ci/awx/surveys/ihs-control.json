@@ -1,0 +1,50 @@
+{
+  "name": "WAS AIX IHS control",
+  "description": "Status, stop, start or restart of the Apache instances of IBM HTTP Server. The instances come from this form, not from config/<env>.yml.",
+  "spec": [
+    {
+      "question_name": "Action",
+      "question_description": "status only reports. restart is stop then start, and starts nothing when the stop failed.",
+      "variable": "ihs_action",
+      "type": "multiplechoice",
+      "required": true,
+      "min": 0,
+      "max": 1024,
+      "default": "status",
+      "choices": "status\nstop\nstart\nrestart"
+    },
+    {
+      "question_name": "IHS instances",
+      "question_description": "The directories of the Apache instances, each with its bin/apachectl, separated by commas: /usr/IBM/IHS9 or /usr/IBM/IHS9/SITEA,/usr/IBM/IHS9/SITEB.",
+      "variable": "ihs_instances",
+      "type": "text",
+      "required": true,
+      "min": 1,
+      "max": 1024,
+      "default": "/usr/IBM/IHS9",
+      "choices": ""
+    },
+    {
+      "question_name": "Environment",
+      "question_description": "Used only to guard production: PROD needs the confirmation below for stop, start and restart.",
+      "variable": "was_environment",
+      "type": "multiplechoice",
+      "required": true,
+      "min": 0,
+      "max": 1024,
+      "default": "TEST",
+      "choices": "TEST\nDEV\nVAL\nPREPROD\nPROD"
+    },
+    {
+      "question_name": "I confirm this run may touch PRODUCTION",
+      "question_description": "Must be answered true for Environment PROD. Defaulted to false on purpose: reaching production should never be the result of picking the wrong answer.",
+      "variable": "model_allow_production",
+      "type": "multiplechoice",
+      "required": true,
+      "min": 0,
+      "max": 1024,
+      "default": "false",
+      "choices": "false\ntrue"
+    }
+  ]
+}

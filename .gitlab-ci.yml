@@ -199,6 +199,7 @@ syntax:
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_jvm_start.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_fixpack_dmgr.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_fixpack_ihs.yml
+    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_ihs_control.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_install_im.yml -e was_environment=SYNTAX
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_apply_fixpacks.yml -e was_environment=SYNTAX
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_install_was.yml -e was_environment=SYNTAX

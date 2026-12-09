@@ -1782,6 +1782,14 @@ The role [`jvm_batch`](ansible_collections/wasevo/websphere/roles/traditional/jv
 
 An IHS profile is an Apache instance. The instances of a server are its IHSPLG entries in `config/<env>.yml` — the list the response file is rendered from, so what is stopped is exactly what is updated. Each is stopped with `apachectl -k stop`, killed past `ihs_stop_timeout` (its workers, then the parent), and started with `apachectl -k start`. As **root** on this site (`ihs_control_become_as: root`, [`group_vars/was_servers.yml`](inventories/aix/group_vars/was_servers.yml)): the Apache parent process runs as root and its workers as `was`, so only root can signal it.
 
+### IHS alone: status, stop, start, restart
+
+The job **WAS AIX - IHS: status, stop, start, restart** ([`traditional_ihs_control.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_ihs_control.yml), role [`ihs`](ansible_collections/wasevo/websphere/roles/traditional/ihs/defaults/main.yml), form [`ihs-control.json`](ci/awx/surveys/ihs-control.json), declared by [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) acts on the Apache instances with no fix pack. The form asks **Action** (`ihs_action`: `status`, `stop`, `start`, `restart`), **IHS instances** (`ihs_instances`), **Environment** and the production confirmation.
+
+**The instances come from the form, not from `config/<env>.yml`**: a server the environment's file does not declare (`config/test.yml` is still empty) can be stopped and started all the same. `ihs_instances` is a list of directories separated by commas — one `bin/apachectl` under each, `/usr/IBM/IHS9` or `/usr/IBM/IHS9/SITEA,/usr/IBM/IHS9/SITEB`. Left empty, the role reads the IHS home of the fix pack form (`fixpack_ihs_home`), then the inventory's `ihs_home`. A directory without `bin/apachectl` is refused by name before anything is touched.
+
+Every instance is handled at once by the same control script as the fix pack's (one implementation of the stop, the kill and the start): `apachectl -k stop`, killed past `ihs_stop_timeout`, then `apachectl -k start`, which must leave a live pid. `restart` is stop then start, and starts nothing when the stop failed. `status` changes nothing, and check mode only reports. Environment `PROD` needs the confirmation question (`model_allow_production=true`) for anything but `status`. Run as `ihs_control_become_as` — root on this site.
+
 The CI jobs `jvm-batch` run both scripts against fakes: discovery and heap reading, the stop, the kill of a process that ignores it, the start, the node agent, the Apache instances.
 
 ---
@@ -3589,5 +3597,13 @@ Le rôle [`jvm_batch`](ansible_collections/wasevo/websphere/roles/traditional/jv
 ### Les instances IHS
 
 Un profil IHS est une instance Apache. Les instances d'un serveur sont ses entrées IHSPLG dans `config/<env>.yml` — la liste d'où le fichier réponse est rendu : ce qui est arrêté est exactement ce qui est mis à jour. Chacune est arrêtée par `apachectl -k stop`, tuée au-delà de `ihs_stop_timeout` (ses workers, puis le parent), et démarrée par `apachectl -k start`. En **root** sur ce site (`ihs_control_become_as: root`, [`group_vars/was_servers.yml`](inventories/aix/group_vars/was_servers.yml)) : le processus Apache parent tourne en root et ses workers en `was`, seul root peut donc le signaler.
+
+### IHS seul : statut, arrêt, démarrage, relance
+
+Le job **WAS AIX - IHS: status, stop, start, restart** ([`traditional_ihs_control.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_ihs_control.yml), rôle [`ihs`](ansible_collections/wasevo/websphere/roles/traditional/ihs/defaults/main.yml), formulaire [`ihs-control.json`](ci/awx/surveys/ihs-control.json), déclaré par [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) agit sur les instances Apache sans fix pack. Le formulaire demande **Action** (`ihs_action` : `status`, `stop`, `start`, `restart`), **IHS instances** (`ihs_instances`), **Environment** et la confirmation de production.
+
+**Les instances viennent du formulaire, pas de `config/<env>.yml`** : un serveur que le fichier de l'environnement ne déclare pas (`config/test.yml` est encore vide) peut être arrêté et démarré quand même. `ihs_instances` est une liste de répertoires séparés par des virgules — un `bin/apachectl` sous chacun, `/usr/IBM/IHS9` ou `/usr/IBM/IHS9/SITEA,/usr/IBM/IHS9/SITEB`. Laissé vide, le rôle lit l'IHS home du formulaire de fix pack (`fixpack_ihs_home`), puis `ihs_home` de l'inventaire. Un répertoire sans `bin/apachectl` est refusé par son nom avant tout changement.
+
+Toutes les instances sont traitées en même temps par le même script de contrôle que le fix pack (une seule implémentation de l'arrêt, du kill et du démarrage) : `apachectl -k stop`, tué passé `ihs_stop_timeout`, puis `apachectl -k start`, qui doit laisser un pid vivant. `restart` est un arrêt puis un démarrage, et ne démarre rien si l'arrêt a échoué. `status` ne change rien, et le mode check se contente de rapporter. L'environnement `PROD` exige la question de confirmation (`model_allow_production=true`) pour tout sauf `status`. Exécuté en tant que `ihs_control_become_as` — root sur ce site.
 
 Le job CI `jvm-batch` exécute les deux scripts contre des simulacres : découverte et lecture du heap, l'arrêt, le kill d'un processus qui l'ignore, le démarrage, le node agent, les instances Apache.

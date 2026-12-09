@@ -27,6 +27,11 @@
 #        WAS, SDK, IHS, plugin back to an older level (imcl rollback), the
 #        processes of the homes stopped beforehand (surveys/fixpack-rollback.json)
 #
+#   5. IBM HTTP Server alone, a job: no fix pack, just the Apache instances:
+#        WAS AIX - IHS: status, stop, start, restart    traditional_ihs_control.yml
+#        the instances come from the form (surveys/ihs-control.json), not from
+#        config/<env>.yml; a restart whose stop failed starts nothing
+#
 # The fix pack jobs and the workflow ask Environment and Server
 # (surveys/fixpack-target.json); the workflow also asks whether the shared
 # class cache is purged before the start (surveys/jvm-class-cache.json) -
@@ -59,6 +64,7 @@ START_JT="WAS AIX - JVM start by batch"
 DMGR_JT="WAS AIX - Fix pack: deployment manager"
 IHS_JT="WAS AIX - Fix pack: IHS and plugin"
 ROLLBACK_JT="WAS AIX - Fix pack: come back"
+IHS_CONTROL_JT="WAS AIX - IHS: status, stop, start, restart"
 JVM_BATCHES=(512 1024 1536 2048)
 COL=ansible_collections/wasevo/websphere/playbooks
 
@@ -228,6 +234,7 @@ START_ID="$(make_jt "$START_JT" traditional_jvm_start.yml jvm-batch.json+jvm-nod
 make_jt "$DMGR_JT" traditional_fixpack_dmgr.yml fixpack-target.json "fixpack_dmgr_hosts: dmgr" >/dev/null
 make_jt "$IHS_JT" traditional_fixpack_ihs.yml fixpack-target.json "fixpack_ihs_hosts: was_install" >/dev/null
 make_jt "$ROLLBACK_JT" traditional_fixpack_rollback.yml fixpack-rollback.json "fixpack_hosts: was_install" >/dev/null
+make_jt "$IHS_CONTROL_JT" traditional_ihs_control.yml ihs-control.json "ihs_hosts: was_install" >/dev/null
 attach_cred "$FIXPACK_ID" "$VAULT_CRED_ID"
 
 # ---------------------------------------------------------------------------
