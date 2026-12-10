@@ -1,0 +1,39 @@
+{
+  "name": "WAS AIX fix pack WAS",
+  "description": "WAS ND and its Java SDK: the versions and the home. No environment.",
+  "spec": [
+    {
+      "question_name": "WAS version",
+      "question_description": "The WAS ND fix pack level, from Fixes/FP<version>/WAS.",
+      "variable": "fixpack_was_version",
+      "type": "text",
+      "required": true,
+      "min": 7,
+      "max": 16,
+      "default": "9.0.5.28",
+      "choices": ""
+    },
+    {
+      "question_name": "SDK version",
+      "question_description": "The Java SDK 8 level, from Fixes/FP*/SDK/<version>.",
+      "variable": "fixpack_sdk_version",
+      "type": "text",
+      "required": true,
+      "min": 7,
+      "max": 16,
+      "default": "8.0.8.65",
+      "choices": ""
+    },
+    {
+      "question_name": "WAS home",
+      "question_description": "Where WAS ND is installed. Several homes separated by commas: /usr/IBM/WebSphere9/AppServerDmgr,/usr/IBM/WebSphere9/AppServerNode1",
+      "variable": "fixpack_was_home",
+      "type": "text",
+      "required": true,
+      "min": 1,
+      "max": 1024,
+      "default": "/usr/IBM/WebSphere9/AppServer",
+      "choices": ""
+    }
+  ]
+}

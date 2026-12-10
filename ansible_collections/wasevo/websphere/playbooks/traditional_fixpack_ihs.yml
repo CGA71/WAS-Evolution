@@ -1,20 +1,17 @@
----
-# IBM HTTP Server and its plugin, on one server.
+# IBM HTTP Server and its plugin, on one server. No environment is asked.
 #
-#   stop every Apache instance -> fix pack IHSPLG -> start every instance
+#   check -> stop every Apache instance -> fix pack -> start every instance
 #
-# The instances - an IHS profile is an Apache instance - are the server's
-# IHSPLG entries in its environment's configuration (config/<env>.yml): what
-# is stopped is exactly what is updated. IHS and the plugin are updated
-# together, with the Java SDK they carry (templates/imcl/ihsplg.xml.j2).
+# Versions and homes: the form (fixpack_*_version, fixpack_*_home). Instances:
+# ihs_instances, else the IHS home.
 #
-#   ansible-playbook -i inventories/aix <this> -e was_environment=PREPROD -e imcl_server=pp-ihs-01
+#   ansible-playbook -i inventories/aix <this> -e fixpack_component=ihs-plg,sdk
 #
-# AWX: "WAS AIX - Fix pack: IHS and plugin", form Environment, Server.
+# AWX: "WAS AIX - Fix pack: IHS and plugin", form surveys/fixpack-ihs.json.
 
 - name: IHS and plugin - stop, fix pack, start
   hosts: "{{ fixpack_ihs_hosts | default('was_install') }}"
-  gather_facts: true
+  gather_facts: false
 
   roles:
     - role: wasevo.websphere.traditional.ihs_fixpack

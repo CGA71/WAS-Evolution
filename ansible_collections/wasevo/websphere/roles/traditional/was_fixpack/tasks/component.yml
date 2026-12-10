@@ -39,6 +39,9 @@
       was: >-
         {{ (fixpack_was_home | default('', true) | string).split(',')
            | map('trim') | reject('equalto', '') | map('regex_replace', '/+$', '') | unique | list }}
+      sdk: >-
+        {{ (fixpack_sdk_homes | default('', true) | string).split(',')
+           | map('trim') | reject('equalto', '') | map('regex_replace', '/+$', '') | unique | list }}
       ihs: ["{{ fixpack_ihs_home | default('', true) | string | trim | regex_replace('/+$', '') }}"]
       plg: ["{{ fixpack_plg_home | default('', true) | string | trim | regex_replace('/+$', '') }}"]
 
@@ -92,7 +95,7 @@
       {%- set asked = [] -%}
       {%- for c in _fp_components -%}{%- set _ = asked.extend(fixpack_component_catalog[c]) -%}{%- endfor -%}
       {%- for p in ['was', 'sdk', 'ihs', 'plg'] if p in asked -%}
-      {%-   for h in _fp_homes[p if p in ['ihs', 'plg'] else 'was'] -%}
+      {%-   for h in _fp_homes[p] -%}
       {%-     set _ = out.append({'product': p, 'home': h, 'version': _fp_versions[p]}) -%}
       {%-   endfor -%}
       {%- endfor -%}{{ out }}
@@ -334,6 +337,7 @@
       check_mode: false
 
     - name: Refuse while a process runs from a home to update
+      when: not fixpack_plan_only | bool
       ansible.builtin.assert:
         that:
           - _running | length == 0
@@ -371,6 +375,7 @@
           {%- endfor -%}{{ out }}
 
     - name: Apply
+      when: not fixpack_plan_only | bool
       block:
 
         - name: Render the response files
@@ -423,7 +428,9 @@
     # -----------------------------------------------------------------------
     - name: Read the versions again
       ansible.builtin.include_tasks: read_versions.yml
-      when: not ansible_check_mode
+      when:
+        - not ansible_check_mode
+        - not fixpack_plan_only | bool
 
     - name: Every product updated must be at the version asked
       ansible.builtin.assert:
@@ -442,4 +449,6 @@
           {%- for s in _fp_state if s.installed != 'absent' and s.installed != s.version -%}
           {%-   set _ = out.append(s) -%}
           {%- endfor -%}{{ out }}
-      when: not ansible_check_mode
+      when:
+        - not ansible_check_mode
+        - not fixpack_plan_only | bool

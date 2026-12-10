@@ -3,7 +3,7 @@
 #
 #   1. the deployment manager, FIRST, a job of its own:
 #        WAS AIX - Fix pack: deployment manager    traditional_fixpack_dmgr.yml
-#        stop the deployment manager -> WASDMR (WAS ND + Java SDK) -> start it
+#        stop the deployment manager -> WAS ND + Java SDK -> start it
 #
 #   2. WAS on the nodes, a workflow - many JVMs to stop and start:
 #        WAS AIX - Fix pack WAS by JVM batch
@@ -20,7 +20,7 @@
 #
 #   3. IBM HTTP Server and its plugin, a job:
 #        WAS AIX - Fix pack: IHS and plugin        traditional_fixpack_ihs.yml
-#        stop the Apache instances -> IHSPLG (IHS + plugin + Java SDK) -> start them
+#        stop the Apache instances -> IHS + plugin + Java SDK -> start them
 #
 #   4. the come back, a job, launched alone when a fix pack must be undone:
 #        WAS AIX - Fix pack: come back             traditional_fixpack_rollback.yml
@@ -35,11 +35,11 @@
 #   6. the incident audit, a job: security auditing, logs, report by mail:
 #        WAS AIX - Incident audit and analysis         traditional_incident_audit.yml
 #
-# The fix pack jobs and the workflow ask Environment and Server
-# (surveys/fixpack-target.json); the workflow also asks whether the shared
-# class cache is purged before the start (surveys/jvm-class-cache.json) -
-# done at the node agent start, everything being stopped then. Each stop and
-# start node of the workflow carries its own batch.
+# No fix pack job asks an environment: versions and homes only
+# (surveys/fixpack-was.json, surveys/fixpack-ihs.json); the workflow also asks
+# whether the shared class cache is purged before the start
+# (surveys/jvm-class-cache.json). Each stop and start node of the workflow
+# carries its own batch.
 #
 #   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-fixpack.sh          apply
 #   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-fixpack.sh --show   the workflow
@@ -212,8 +212,8 @@ print(json.dumps(b))' "$name" "$COL/$playbook" "$INV_ID" "$PROJECT_ID" "$EE_ID" 
 }
 STOP_ID="$(make_jt "$STOP_JT" traditional_jvm_stop.yml jvm-batch.json "")"
 START_ID="$(make_jt "$START_JT" traditional_jvm_start.yml jvm-batch.json+jvm-nodeagent-start.json+jvm-class-cache.json "")"
-make_jt "$DMGR_JT" traditional_fixpack_dmgr.yml fixpack-target.json "fixpack_dmgr_hosts: dmgr" >/dev/null
-make_jt "$IHS_JT" traditional_fixpack_ihs.yml fixpack-target.json "fixpack_ihs_hosts: was_install" >/dev/null
+make_jt "$DMGR_JT" traditional_fixpack_dmgr.yml fixpack-was.json "fixpack_dmgr_hosts: dmgr" >/dev/null
+make_jt "$IHS_JT" traditional_fixpack_ihs.yml fixpack-ihs.json "fixpack_ihs_hosts: was_install" >/dev/null
 make_jt "$ROLLBACK_JT" traditional_fixpack_rollback.yml fixpack-rollback.json "fixpack_hosts: was_install" >/dev/null
 make_jt "$IHS_CONTROL_JT" traditional_ihs_control.yml ihs-control.json "ihs_hosts: was_install" >/dev/null
 make_jt "$INCIDENT_JT" traditional_incident_audit.yml incident-audit.json "incident_audit_hosts: was_install" >/dev/null
@@ -224,11 +224,11 @@ say "Workflow"
 py 'import json,sys
 print(json.dumps({"name": sys.argv[1], "organization": int(sys.argv[2]), "inventory": int(sys.argv[3]),
   "description": "WAS on the nodes: stop the JVMs batch by batch and the node agent, apply the WAS "
-                 "fix pack (WAS ND and its Java SDK) from the environment configuration, start the node "
+                 "fix pack (WAS ND and its Java SDK) to the versions asked, start the node "
                  "agent and the JVMs batch by batch.",
   "ask_variables_on_launch": True}))' "$WORKFLOW" "$ORG_ID" "$INV_ID" > "$BODY"
 WF_ID="$(upsert workflow_job_templates "$WORKFLOW")"
-form "workflow_job_templates/$WF_ID" "fixpack-target.json+jvm-class-cache.json" "workflow \"$WORKFLOW\""
+form "workflow_job_templates/$WF_ID" "fixpack-was.json+jvm-class-cache.json" "workflow \"$WORKFLOW\""
 
 # The nodes are rebuilt from the list below every time: the same template
 # appears once per batch, so a node cannot be found by its template alone, and
@@ -264,7 +264,7 @@ for b in "${JVM_BATCHES[@]}"; do
     CHAIN+=("$(add_node "$STOP_ID" "stop-$b" "{\"jvm_batch\": \"$b\"}")")
 done
 CHAIN+=("$(add_node "$STOP_ID" "stop-nodeagent" '{"jvm_batch": "NODEAGENT"}')")
-CHAIN+=("$(add_node "$FIXPACK_ID" "fixpack-was" '{"imcl_selected_components": ["WAS"]}')")
+CHAIN+=("$(add_node "$FIXPACK_ID" "fixpack-was" '{"fixpack_component": "was-sdk"}')")
 CHAIN+=("$(add_node "$START_ID" "start-nodeagent" '{"jvm_batch": "NODEAGENT"}')")
 for b in "${JVM_BATCHES[@]}"; do
     CHAIN+=("$(add_node "$START_ID" "start-$b" "{\"jvm_batch\": \"$b\"}")")

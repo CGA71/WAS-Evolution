@@ -1,37 +1,48 @@
----
 # The deployment manager's binaries: the FIRST to be updated, on their own.
+# No environment is asked.
 #
-#   stop the deployment manager -> fix pack WASDMR -> start it
+#   check -> stop the deployment manager -> fix pack WAS ND + SDK -> start it
 #
-# WASDMR is WAS ND and its Java SDK, from the environment's response file
-# (config/<env>.yml, templates/imcl/was.xml.j2) - the SDK is updated with WAS,
-# in the same imcl input, and checked after it. Every node of the cell is
-# updated after its deployment manager, never before: a deployment manager
-# older than its nodes cannot manage them.
+# Versions and home: the form (fixpack_was_version, fixpack_sdk_version,
+# fixpack_was_home - the deployment manager's installation). Every node of the
+# cell is updated after its deployment manager, never before.
 #
-#   ansible-playbook -i inventories/aix <this> -e was_environment=DEV -e imcl_server=DMGR
+#   ansible-playbook -i inventories/aix <this> -e fixpack_was_home=<dmgr home>
 #
-# AWX: "WAS AIX - Fix pack: deployment manager", form Environment, Server. When the fix
-# pack fails, the deployment manager stays stopped: starting binaries a failed
-# update left half-written is not a decision a playbook takes.
+# AWX: "WAS AIX - Fix pack: deployment manager", form surveys/fixpack-was.json.
+# When the fix pack fails, the deployment manager stays stopped.
 
 - name: The deployment manager - stop, fix pack, start
   hosts: "{{ fixpack_dmgr_hosts | default('dmgr') }}"
   gather_facts: true
 
   tasks:
+    - name: Check before stopping anything
+      ansible.builtin.include_role:
+        name: wasevo.websphere.traditional.was_fixpack
+        apply:
+          become: true
+      vars:
+        fixpack_component: was-sdk
+        fixpack_plan_only: true
+
     - name: Stop the deployment manager
       ansible.builtin.include_role:
         name: wasevo.websphere.traditional.jvm_batch
       vars:
         jvm_batch_action: stop
         jvm_batch: DMGR
+      when: _fp_todo | length > 0
 
-    - name: Fix pack WASDMR - WAS ND and its Java SDK
+    - name: Fix pack WAS ND and its Java SDK
       ansible.builtin.include_role:
         name: wasevo.websphere.traditional.was_fixpack
+        apply:
+          become: true
       vars:
-        imcl_selected_components: [WASDMR]
+        fixpack_component: was-sdk
+        fixpack_plan_only: false
+      when: _fp_todo | length > 0
 
     - name: Start the deployment manager
       ansible.builtin.include_role:
@@ -39,3 +50,4 @@
       vars:
         jvm_batch_action: start
         jvm_batch: DMGR
+      when: _fp_todo | length > 0

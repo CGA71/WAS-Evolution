@@ -1746,11 +1746,11 @@ Three paths, in this order, each with its own stop and start. Each one applies t
 
 | # | What | AWX | Sequence |
 |---|---|---|---|
-| 1 | **The deployment manager** — first, alone | job *WAS AIX - Fix pack: deployment manager* ([`traditional_fixpack_dmgr.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_dmgr.yml)) | stop the deployment manager → WASDMR (WAS ND + SDK) → start it |
+| 1 | **The deployment manager** — first, alone | job *WAS AIX - Fix pack: deployment manager* ([`traditional_fixpack_dmgr.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_dmgr.yml)) | stop the deployment manager → WAS ND + SDK → start it |
 | 2 | **WAS on the nodes** — many JVMs | workflow *WAS AIX - Fix pack WAS by JVM batch* | stop 512 → 1024 → 1536 → 2048 → stop the node agent → WAS (WAS ND + SDK) → start the node agent → start 512 → … → 2048 |
-| 3 | **IHS and the plugin** | job *WAS AIX - Fix pack: IHS and plugin* ([`traditional_fixpack_ihs.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_ihs.yml), role [`ihs_fixpack`](ansible_collections/wasevo/websphere/roles/traditional/ihs_fixpack/defaults/main.yml)) | stop every Apache instance → IHSPLG (IHS + plugin + SDK) → start every instance |
+| 3 | **IHS and the plugin** | job *WAS AIX - Fix pack: IHS and plugin* ([`traditional_fixpack_ihs.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_ihs.yml), role [`ihs_fixpack`](ansible_collections/wasevo/websphere/roles/traditional/ihs_fixpack/defaults/main.yml)) | stop every Apache instance → IHS + plugin + SDK → start every instance |
 
-The three ask **Environment** and **Server** (`ci/awx/surveys/fixpack-target.json`); [`ci/awx/apply-fixpack.sh`](ci/awx/apply-fixpack.sh) declares them. When a fix pack fails, what it was applied to stays stopped: starting binaries a failed update left half-written is not a decision a playbook takes.
+No environment is asked: versions and homes only (`ci/awx/surveys/fixpack-was.json`, `ci/awx/surveys/fixpack-ihs.json`); [`ci/awx/apply-fixpack.sh`](ci/awx/apply-fixpack.sh) declares them. When a fix pack fails, what it was applied to stays stopped: starting binaries a failed update left half-written is not a decision a playbook takes.
 
 ### JVM batches
 
@@ -3562,11 +3562,11 @@ Trois chemins, dans cet ordre, chacun avec son arrêt et sa relance. Chacun appl
 
 | # | Quoi | AWX | Enchaînement |
 |---|---|---|---|
-| 1 | **Le gestionnaire de déploiement** — en premier, seul | job *WAS AIX - Fix pack: deployment manager* ([`traditional_fixpack_dmgr.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_dmgr.yml)) | arrêt du dmgr → WASDMR (WAS ND + SDK) → démarrage |
+| 1 | **Le gestionnaire de déploiement** — en premier, seul | job *WAS AIX - Fix pack: deployment manager* ([`traditional_fixpack_dmgr.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_dmgr.yml)) | arrêt du dmgr → WAS ND + SDK → démarrage |
 | 2 | **WAS sur les nœuds** — beaucoup de JVM | workflow *WAS AIX - Fix pack WAS by JVM batch* | arrêt 512 → 1024 → 1536 → 2048 → arrêt du node agent → WAS (WAS ND + SDK) → démarrage du node agent → démarrage 512 → … → 2048 |
-| 3 | **IHS et le plugin** | job *WAS AIX - Fix pack: IHS and plugin* ([`traditional_fixpack_ihs.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_ihs.yml), rôle [`ihs_fixpack`](ansible_collections/wasevo/websphere/roles/traditional/ihs_fixpack/defaults/main.yml)) | arrêt de chaque instance Apache → IHSPLG (IHS + plugin + SDK) → démarrage de chaque instance |
+| 3 | **IHS et le plugin** | job *WAS AIX - Fix pack: IHS and plugin* ([`traditional_fixpack_ihs.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_ihs.yml), rôle [`ihs_fixpack`](ansible_collections/wasevo/websphere/roles/traditional/ihs_fixpack/defaults/main.yml)) | arrêt de chaque instance Apache → IHS + plugin + SDK → démarrage de chaque instance |
 
-Les trois demandent **Environment** et **Server** (`ci/awx/surveys/fixpack-target.json`) ; [`ci/awx/apply-fixpack.sh`](ci/awx/apply-fixpack.sh) les déclare. Quand un fix pack échoue, ce à quoi il s'appliquait reste arrêté : démarrer des binaires qu'une mise à jour ratée a laissés à moitié écrits n'est pas une décision qu'un playbook prend.
+Aucun environnement n'est demandé : versions et répertoires seulement (`ci/awx/surveys/fixpack-was.json`, `ci/awx/surveys/fixpack-ihs.json`) ; [`ci/awx/apply-fixpack.sh`](ci/awx/apply-fixpack.sh) les déclare. Quand un fix pack échoue, ce à quoi il s'appliquait reste arrêté : démarrer des binaires qu'une mise à jour ratée a laissés à moitié écrits n'est pas une décision qu'un playbook prend.
 
 ### Les lots de JVM
 

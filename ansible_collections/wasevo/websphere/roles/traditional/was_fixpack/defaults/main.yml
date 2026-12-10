@@ -37,6 +37,14 @@ fixpack_was_home: "{{ was_home | default('') }}"
 fixpack_ihs_home: "{{ ihs_home | default('') }}"
 fixpack_plg_home: "{{ plugin_home | default('') }}"
 
+# The homes whose Java SDK the component "sdk" updates: the WAS homes, unless
+# a playbook says otherwise (the IHS job gives it the IHS and plugin homes).
+fixpack_sdk_homes: "{{ fixpack_was_home }}"
+
+# true: read the versions and check the share and the packages, change nothing.
+# The IHS and deployment manager jobs use it before stopping anything.
+fixpack_plan_only: false
+
 # Where the Java SDK is under a home, the inventory's was_java_bin_subdir
 # (group_vars/all/25_install_dirs.yml): its version is read from
 # <home>/<this>/java -version. Not declared: an SDK fix pack is refused.
