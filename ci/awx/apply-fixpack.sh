@@ -32,6 +32,9 @@
 #        the instances come from the form (surveys/ihs-control.json), not from
 #        config/<env>.yml; a restart whose stop failed starts nothing
 #
+#   6. the incident audit, a job: security auditing, logs, report by mail:
+#        WAS AIX - Incident audit and analysis         traditional_incident_audit.yml
+#
 # The fix pack jobs and the workflow ask Environment and Server
 # (surveys/fixpack-target.json); the workflow also asks whether the shared
 # class cache is purged before the start (surveys/jvm-class-cache.json) -
@@ -62,6 +65,7 @@ DMGR_JT="WAS AIX - Fix pack: deployment manager"
 IHS_JT="WAS AIX - Fix pack: IHS and plugin"
 ROLLBACK_JT="WAS AIX - Fix pack: come back"
 IHS_CONTROL_JT="WAS AIX - IHS: status, stop, start, restart"
+INCIDENT_JT="WAS AIX - Incident audit and analysis"
 JVM_BATCHES=(512 1024 1536 2048)
 COL=ansible_collections/wasevo/websphere/playbooks
 
@@ -212,6 +216,7 @@ make_jt "$DMGR_JT" traditional_fixpack_dmgr.yml fixpack-target.json "fixpack_dmg
 make_jt "$IHS_JT" traditional_fixpack_ihs.yml fixpack-target.json "fixpack_ihs_hosts: was_install" >/dev/null
 make_jt "$ROLLBACK_JT" traditional_fixpack_rollback.yml fixpack-rollback.json "fixpack_hosts: was_install" >/dev/null
 make_jt "$IHS_CONTROL_JT" traditional_ihs_control.yml ihs-control.json "ihs_hosts: was_install" >/dev/null
+make_jt "$INCIDENT_JT" traditional_incident_audit.yml incident-audit.json "incident_audit_hosts: was_install" >/dev/null
 
 # ---------------------------------------------------------------------------
 say "Workflow"

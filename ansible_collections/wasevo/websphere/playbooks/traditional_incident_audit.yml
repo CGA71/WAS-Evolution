@@ -1,0 +1,50 @@
+---
+# Incident audit and analysis: who, what, when, how - report sent by mail.
+#
+#   ansible-playbook -i inventories/aix <this> -e incident_audit_action=enable
+#   ansible-playbook -i inventories/aix <this> -e incident_audit_mail_to=team@example.com
+#
+# AWX: "WAS AIX - Incident audit and analysis" (ci/awx/apply-fixpack.sh).
+
+- name: WebSphere security auditing, on the deployment manager
+  hosts: "{{ incident_audit_dmgr_hosts | default('dmgr') }}"
+  gather_facts: false
+  tasks:
+    # A deployment manager that is down is often the incident itself: the
+    # report still goes out, without the audit logs, and says so.
+    - name: Auditing, or a report without it
+      block:
+        - name: Auditing
+          ansible.builtin.include_role:
+            name: wasevo.websphere.traditional.incident_audit
+            tasks_from: audit.yml
+      rescue:
+        - name: Only a report goes on without the cell
+          ansible.builtin.fail:
+            msg: "{{ ansible_failed_result.msg | default('the audit task failed') }}"
+          when: incident_audit_action | default('report') != 'report'
+
+- name: System commands and logs, on each machine
+  hosts: "{{ incident_audit_hosts | default('was_install') }}"
+  gather_facts: false
+  tasks:
+    - name: Collect
+      ansible.builtin.include_role:
+        name: wasevo.websphere.traditional.incident_audit
+        tasks_from: collect.yml
+      when: incident_audit_action | default('report') == 'report'
+
+- name: Analysis and mail, on the controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Analyse and send
+      ansible.builtin.include_role:
+        name: wasevo.websphere.traditional.incident_audit
+        tasks_from: report.yml
+      vars:
+        incident_audit_dmgr: "{{ groups[incident_audit_dmgr_hosts | default('dmgr')] | first }}"
+        incident_audit_collect_hosts: "{{ query('ansible.builtin.inventory_hostnames', incident_audit_hosts | default('was_install')) }}"
+      when: incident_audit_action | default('report') == 'report'

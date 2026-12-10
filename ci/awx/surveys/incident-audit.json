@@ -1,0 +1,105 @@
+{
+  "name": "WAS AIX incident audit",
+  "description": "Security auditing, system commands and logs, incident report by mail.",
+  "spec": [
+    {
+      "question_name": "Action",
+      "question_description": "report analyses and mails; enable needs a restart of the cell.",
+      "variable": "incident_audit_action",
+      "type": "multiplechoice",
+      "required": true,
+      "min": 0,
+      "max": 1024,
+      "default": "report",
+      "choices": "report\nstatus\nenable\ndisable"
+    },
+    {
+      "question_name": "Environment",
+      "question_description": "",
+      "variable": "was_environment",
+      "type": "multiplechoice",
+      "required": true,
+      "min": 0,
+      "max": 1024,
+      "default": "TEST",
+      "choices": "TEST\nDEV\nVAL\nPREPROD\nPROD"
+    },
+    {
+      "question_name": "I confirm this run may touch PRODUCTION",
+      "question_description": "For enable and disable on PROD.",
+      "variable": "model_allow_production",
+      "type": "multiplechoice",
+      "required": true,
+      "min": 0,
+      "max": 1024,
+      "default": "false",
+      "choices": "false\ntrue"
+    },
+    {
+      "question_name": "Hours analysed",
+      "question_description": "",
+      "variable": "incident_audit_hours",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
+      "default": "24",
+      "choices": ""
+    },
+    {
+      "question_name": "Window start",
+      "question_description": "YYYY-MM-DD HH:MM, optional.",
+      "variable": "incident_audit_start",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "Window end",
+      "question_description": "YYYY-MM-DD HH:MM, optional.",
+      "variable": "incident_audit_end",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "Recipients",
+      "question_description": "Addresses separated by commas.",
+      "variable": "incident_audit_mail_to",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "SMTP server",
+      "question_description": "",
+      "variable": "incident_audit_smtp_host",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
+      "default": "localhost",
+      "choices": ""
+    },
+    {
+      "question_name": "Analysis",
+      "question_description": "copilot sends redacted log extracts to GitHub Copilot.",
+      "variable": "incident_audit_ai_provider",
+      "type": "multiplechoice",
+      "required": true,
+      "min": 0,
+      "max": 1024,
+      "default": "copilot",
+      "choices": "copilot\nnone"
+    }
+  ]
+}

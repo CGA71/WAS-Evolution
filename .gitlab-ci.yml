@@ -168,6 +168,7 @@ syntax:
     - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_config.yml -e was_environment=SYNTAX
     # Each step of the traditional plane is its own playbook so it can be
     # replayed on its own, so each one is syntax-checked on its own too.
+    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_incident_audit.yml -e was_environment=SYNTAX
     - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_cluster.yml -e was_environment=SYNTAX
     - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_cluster_members.yml -e was_environment=SYNTAX
     - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_j2c.yml -e was_environment=SYNTAX
@@ -377,6 +378,7 @@ stub-unit:
   # this gate stays the cheapest one.
   script:
     - bash ci/run-stub-tests.sh
+    - python3 ci/test-incident-audit.py
 
 # The certificate and application portals' logic - status for today, newest report per cell,
 # actions per issuer, extra vars of a launch - without a browser and without

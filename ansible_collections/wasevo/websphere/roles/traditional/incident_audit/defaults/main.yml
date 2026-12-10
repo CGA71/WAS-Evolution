@@ -1,0 +1,53 @@
+---
+# Incident audit and analysis. Playbook: traditional_incident_audit.yml.
+
+# status | enable | disable | report.
+#   enable   turns the WAS security auditing on (restart needed to apply)
+#   report   audit logs + system commands + WAS logs -> analysis -> mail
+incident_audit_action: report
+
+# --- Window analysed --------------------------------------------------------
+incident_audit_hours: 24
+# Optional, "2026-12-10 08:00" (server local time). They override the hours.
+incident_audit_start: ""
+incident_audit_end: ""
+# Date order of SystemOut.log: MDY (en_US JVM) or DMY (fr_FR JVM).
+incident_audit_log_date_order: MDY
+
+# --- WAS security auditing --------------------------------------------------
+incident_audit_auditor_id: ""
+incident_audit_auditor_password: "{{ lookup('ansible.builtin.env', 'WAS_AUDITOR_PASSWORD') }}"
+incident_audit_keystore_password: "{{ lookup('ansible.builtin.env', 'WAS_AUDIT_KEYSTORE_PASSWORD') }}"
+incident_audit_max_audit_logs: 5
+
+# --- Collection -------------------------------------------------------------
+# Profiles directory scanned for SystemOut, startServer, native_stderr and
+# BinaryAudit logs, and further log directories (log_management moves them).
+incident_audit_profiles_root: "{{ was_profiles_base_dir | default(was_profile_path | default('') | dirname) }}"
+incident_audit_log_dirs: "{{ [was_log_root] if was_log_root | default('') else [] }}"
+incident_audit_max_lines: 1500
+# su and sudo history: readable by root only.
+incident_audit_privileged: false
+
+# --- Copilot ----------------------------------------------------------------
+# copilot: GitHub Copilot CLI on the controller (in the Execution Environment),
+# token in COPILOT_GITHUB_TOKEN. none: built-in suggestions only. Without a
+# token or a CLI, the report says so and keeps the built-in suggestions.
+# What is sent is redacted first: addresses, host names, users, secrets.
+incident_audit_ai_provider: copilot
+incident_audit_copilot_command: copilot
+incident_audit_copilot_model: ""
+incident_audit_copilot_timeout: 180
+# Further words to hide from Copilot (application names, domains...).
+incident_audit_redact: []
+
+# --- Mail -------------------------------------------------------------------
+incident_audit_mail_enabled: true
+incident_audit_mail_to: ""
+incident_audit_mail_from: was-audit@localhost
+incident_audit_smtp_host: localhost
+incident_audit_smtp_port: 25
+# never | try | always | starttls
+incident_audit_smtp_secure: try
+incident_audit_smtp_user: "{{ lookup('ansible.builtin.env', 'SMTP_USER') }}"
+incident_audit_smtp_password: "{{ lookup('ansible.builtin.env', 'SMTP_PASSWORD') }}"

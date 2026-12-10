@@ -1,0 +1,33 @@
+---
+# On each machine of the cell: system commands and the WAS logs. Read-only.
+- name: Days of files to read
+  ansible.builtin.set_fact:
+    _incident_days: "{{ ((incident_audit_hours | int) / 24) | round(0, 'ceil') | int + 1 }}"
+
+- name: A window given by dates reads the files since its start
+  ansible.builtin.set_fact:
+    _incident_days: >-
+      {{ ((now() - (incident_audit_start | to_datetime('%Y-%m-%d %H:%M'))).days + 2) }}
+  when: incident_audit_start | length > 0
+
+- name: System commands and logs
+  ansible.builtin.script:
+    cmd: >-
+      collect_system.sh {{ _incident_days | int }} {{ incident_audit_max_lines | int }}
+      {{ ([incident_audit_profiles_root] + incident_audit_log_dirs) | map('quote') | join(' ') }}
+  register: incident_audit_collect
+  changed_when: false
+  check_mode: false
+  become: true
+
+- name: History of su and sudo, as root
+  ansible.builtin.script:
+    cmd: collect_privileged.sh
+  register: incident_audit_root
+  changed_when: false
+  check_mode: false
+  failed_when: false
+  become: true
+  vars:
+    wasevo_become_as: root
+  when: incident_audit_privileged | bool

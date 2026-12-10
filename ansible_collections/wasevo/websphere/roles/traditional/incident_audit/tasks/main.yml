@@ -1,0 +1,6 @@
+---
+# Dispatch of the three halves, one per play of traditional_incident_audit.yml:
+# include_role with tasks_from audit | collect | report.
+- name: This role is entered through one of its task files
+  ansible.builtin.fail:
+    msg: Use the playbook traditional_incident_audit.yml.

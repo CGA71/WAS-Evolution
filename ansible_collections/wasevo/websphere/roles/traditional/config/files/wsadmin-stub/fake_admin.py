@@ -1892,6 +1892,36 @@ class FakeAdminTask(object):
         _store(self.config.state)
         return "true"
 
+    # -- security auditing -----------------------------------------------
+
+    def getAuditPolicy(self):
+        return "[[auditEnabled %s] [auditPolicy NOWARN]]" % self.config.state.get("audit_enabled", "false")
+
+    def modifyAuditPolicy(self, args):
+        value = self._named(args, "-auditEnabled", None)
+        if value not in ("true", "false"):
+            raise ValueError("-auditEnabled takes true or false, got %r" % value)
+        self.config.state["audit_enabled"] = value
+        self.config.state["saved"] = False
+        _store(self.config.state)
+        return "true"
+
+    def disableAudit(self):
+        self.config.state["audit_enabled"] = "false"
+        self.config.state["saved"] = False
+        _store(self.config.state)
+        return "true"
+
+    def binaryAuditLogReader(self, args):
+        log = self._named(args, "-fileName")
+        if not os.path.isfile(log):
+            raise RuntimeError("SECJ_STUB: no audit log %s" % log)
+        with open(log) as source:
+            body = source.read()
+        with open(os.path.join(self._named(args, "-outputLocation"), "report.html"), "w") as report:
+            report.write("<html><body><pre>%s</pre></body></html>" % body)
+        return "true"
+
     def setAdminActiveSecuritySettings(self, args):
         self.config._materialise_security()
         security = self.config._find("Security")

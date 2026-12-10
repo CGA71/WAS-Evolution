@@ -1,0 +1,90 @@
+---
+# On the controller: analysis, Copilot, mail.
+- name: A recipient is needed to send the report
+  ansible.builtin.assert:
+    that:
+      - incident_audit_mail_to | length > 0
+    fail_msg: "incident_audit_mail_to is empty: give a recipient, or set incident_audit_mail_enabled=false."
+    quiet: true
+  when: incident_audit_mail_enabled | bool
+
+- name: Make the report directory
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: was-incident-
+  register: incident_audit_dir
+  check_mode: false
+
+- name: Gather what the hosts collected
+  ansible.builtin.copy:
+    dest: "{{ incident_audit_dir.path }}/input.json"
+    mode: "0600"
+    content: >-
+      {%- set hosts = [] -%}
+      {%- for h in incident_audit_collect_hosts -%}
+      {%- set root = hostvars[h].incident_audit_root | default({}) -%}
+      {%- set _ = hosts.append({'host': h, 'raw': hostvars[h].incident_audit_collect.stdout
+            ~ '\n' ~ (root.stdout | default(''))}) -%}
+      {%- endfor -%}
+      {%- set dmgr = hostvars[incident_audit_dmgr] -%}
+      {{ {'hosts': hosts,
+          'audit_reports': (dmgr.incident_audit_reading | default({})).audit.reports | default([]),
+          'audit_state': {'true': 'activé', 'false': 'DÉSACTIVÉ'}.get(
+              (dmgr.incident_audit_policy | default({})).audit.enabled | default(''),
+              "état inconnu, le deployment manager n'a pas répondu"),
+          'cell': was_cell_name | default(incident_audit_dmgr),
+          'environment': was_environment | default(''),
+          'now': now().strftime('%Y-%m-%dT%H:%M:%S'),
+          'hours': incident_audit_hours,
+          'start': incident_audit_start,
+          'end': incident_audit_end,
+          'date_order': incident_audit_log_date_order,
+          'redact': incident_audit_redact + (incident_audit_collect_hosts | list),
+          'copilot': {'provider': incident_audit_ai_provider,
+                      'command': incident_audit_copilot_command,
+                      'model': incident_audit_copilot_model,
+                      'timeout': incident_audit_copilot_timeout}} | to_json }}
+  check_mode: false
+  no_log: true
+
+- name: Analyse
+  ansible.builtin.script:
+    cmd: "analyse.py {{ incident_audit_dir.path }}/input.json {{ incident_audit_dir.path }}"
+    executable: "{{ ansible_playbook_python }}"
+  register: incident_audit_analysis
+  changed_when: false
+  check_mode: false
+
+- name: Summary
+  ansible.builtin.debug:
+    msg: "{{ incident_audit_analysis.stdout | from_json }}"
+
+- name: Send the report as an attachment
+  community.general.mail:
+    host: "{{ incident_audit_smtp_host }}"
+    port: "{{ incident_audit_smtp_port }}"
+    secure: "{{ incident_audit_smtp_secure }}"
+    username: "{{ incident_audit_smtp_user | default(omit, true) }}"
+    password: "{{ incident_audit_smtp_password | default(omit, true) }}"
+    from: "{{ incident_audit_mail_from }}"
+    to: "{{ incident_audit_mail_to.split(',') | map('trim') | list }}"
+    subject: >-
+      [WAS audit] {{ was_environment | default('') }} -
+      {{ (incident_audit_analysis.stdout | from_json).incidents | length }} incident(s)
+    body: "Le rapport d'audit et d'analyse WebSphere est en pièce jointe."
+    charset: utf-8
+    attach:
+      - "{{ incident_audit_dir.path }}/rapport.html"
+      - "{{ incident_audit_dir.path }}/rapport.json"
+  when: incident_audit_mail_enabled | bool
+
+- name: Remove the collected data
+  ansible.builtin.file:
+    path: "{{ incident_audit_dir.path }}/input.json"
+    state: absent
+  check_mode: false
+
+- name: Where the report stayed, when it was not sent
+  ansible.builtin.debug:
+    msg: "{{ incident_audit_dir.path }}/rapport.html"
+  when: not (incident_audit_mail_enabled | bool)

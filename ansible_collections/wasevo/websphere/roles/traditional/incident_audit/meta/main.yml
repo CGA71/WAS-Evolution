@@ -1,0 +1,8 @@
+---
+galaxy_info:
+  role_name: traditional_incident_audit
+  author: neo
+  description: "Security auditing of a WAS cell, system commands and logs, incident report (who, what, when, how) sent by mail."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

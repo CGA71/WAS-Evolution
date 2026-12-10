@@ -1,0 +1,85 @@
+---
+# On the deployment manager: the auditing subsystem, through wsadmin.
+- name: The action must be one the role knows
+  ansible.builtin.assert:
+    that:
+      - incident_audit_action in ['status', 'enable', 'disable', 'report']
+    fail_msg: "incident_audit_action is {{ incident_audit_action }}: status, enable, disable or report."
+    quiet: true
+
+- name: Production is asked for, never reached by a wrong answer
+  ansible.builtin.assert:
+    that:
+      - model_allow_production | default(false) | bool
+    fail_msg: "{{ was_environment }} is production: {{ incident_audit_action }} needs model_allow_production=true."
+    quiet: true
+  when:
+    - incident_audit_action in ['enable', 'disable']
+    - was_environment | default('', true) | string | upper is match('^PROD([0-9]{2})?$')
+
+- name: Check the credentials and stage the driver
+  ansible.builtin.include_role:
+    name: wasevo.websphere.traditional.config
+    tasks_from: cell_preflight.yml
+  vars:
+    cell_label: security audit
+    cell_render: {settings: {}, errors: [], warnings: []}
+
+- name: Security auditing - {{ incident_audit_action }}
+  wasevo.websphere.was_audit:
+    action: "{{ 'status' if incident_audit_action == 'report' else incident_audit_action }}"
+    auditor_id: "{{ incident_audit_auditor_id | default(omit, true) }}"
+    auditor_password: "{{ incident_audit_auditor_password | default(omit, true) }}"
+    profile_path: "{{ was_profile_path }}"
+    admin_user: "{{ was_admin_user }}"
+    admin_password: "{{ was_admin_password }}"
+    jython_dir: "{{ was_jython_dir }}"
+  register: incident_audit_policy
+
+- name: Report the state
+  ansible.builtin.debug:
+    msg:
+      - "security auditing enabled: {{ incident_audit_policy.audit.enabled }}"
+      - >-
+        {{ 'RESTART the deployment manager, node agents and servers to apply'
+           if incident_audit_policy.restart_required else 'no restart needed' }}
+
+- name: Read the audit logs
+  when: incident_audit_action == 'report'
+  block:
+    - name: Find the binary audit logs of this machine
+      ansible.builtin.find:
+        paths: "{{ [incident_audit_profiles_root] + incident_audit_log_dirs }}"
+        patterns: "BinaryAudit*.log"
+        recurse: true
+      register: incident_audit_found
+      check_mode: false
+
+    - name: Make a directory for the reader
+      ansible.builtin.tempfile:
+        state: directory
+        prefix: was-audit-
+      register: incident_audit_tmp
+      check_mode: false
+
+    - name: Read them
+      wasevo.websphere.was_audit:
+        action: report
+        logs: >-
+          {{ (incident_audit_found.files | sort(attribute='mtime', reverse=true)
+              | map(attribute='path') | list)[:incident_audit_max_audit_logs | int] }}
+        output_dir: "{{ incident_audit_tmp.path }}"
+        keystore_password: "{{ incident_audit_keystore_password | default(omit, true) }}"
+        profile_path: "{{ was_profile_path }}"
+        admin_user: "{{ was_admin_user }}"
+        admin_password: "{{ was_admin_password }}"
+        jython_dir: "{{ was_jython_dir }}"
+      register: incident_audit_reading
+      check_mode: false
+  always:
+    - name: Remove the reader's directory
+      ansible.builtin.file:
+        path: "{{ incident_audit_tmp.path }}"
+        state: absent
+      when: incident_audit_tmp.path is defined
+      check_mode: false
