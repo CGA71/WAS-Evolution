@@ -1,19 +1,29 @@
 ---
 # On each machine of the cell: system commands and the WAS logs. Read-only.
+# With dates, the logs are filtered from the start of the window on the
+# server, so an older incident is not pushed out by newer lines.
+- name: The first minute to read, when dates were given
+  ansible.builtin.set_fact:
+    _incident_from: >-
+      {%- if incident_audit_start_iso -%}
+      {{ incident_audit_start_iso }}
+      {%- elif incident_audit_end_iso -%}
+      {{ (incident_audit_end_iso | to_datetime('%Y-%m-%d %H:%M')).fromtimestamp(
+           (incident_audit_end_iso | to_datetime('%Y-%m-%d %H:%M')).timestamp()
+           - (incident_audit_hours | int) * 3600).strftime('%Y-%m-%d %H:%M') }}
+      {%- endif -%}
+
 - name: Days of files to read
   ansible.builtin.set_fact:
-    _incident_days: "{{ ((incident_audit_hours | int) / 24) | round(0, 'ceil') | int + 1 }}"
-
-- name: A window given by dates reads the files since its start
-  ansible.builtin.set_fact:
     _incident_days: >-
-      {{ ((now() - (incident_audit_start | to_datetime('%Y-%m-%d %H:%M'))).days + 2) }}
-  when: incident_audit_start | length > 0
+      {{ ((now() - (_incident_from | to_datetime('%Y-%m-%d %H:%M'))).days + 2)
+         if _incident_from else (((incident_audit_hours | int) / 24) | round(0, 'ceil') | int + 1) }}
 
 - name: System commands and logs
   ansible.builtin.script:
     cmd: >-
       collect_system.sh {{ _incident_days | int }} {{ incident_audit_max_lines | int }}
+      {{ (_incident_from | regex_replace('[^0-9]', '')) or '-' }} {{ incident_audit_log_date_order | quote }}
       {{ ([incident_audit_profiles_root] + incident_audit_log_dirs) | map('quote') | join(' ') }}
   register: incident_audit_collect
   changed_when: false

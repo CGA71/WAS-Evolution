@@ -6,13 +6,29 @@
 #   report   audit logs + system commands + WAS logs -> analysis -> mail
 incident_audit_action: report
 
+# --- What is searched -------------------------------------------------------
+# Application servers (JVM names, separated by commas) and one application.
+# Empty: all. The application is looked up in the cell's serverindex.xml, and
+# in the logs: the search is then limited to the servers that carry it.
+incident_audit_server: ""
+incident_audit_application: ""
+
 # --- Window analysed --------------------------------------------------------
 incident_audit_hours: 24
-# Optional, "2026-12-10 08:00" (server local time). They override the hours.
+# Optional, "2026-12-10 08:00" or "10/12/2026 08:00" (server local time).
+# They override the hours. The window says when the incident STARTS: its
+# restoration is looked for after the end too.
 incident_audit_start: ""
 incident_audit_end: ""
 # Date order of SystemOut.log: MDY (en_US JVM) or DMY (fr_FR JVM).
 incident_audit_log_date_order: MDY
+# The two bounds as YYYY-MM-DD HH:MM, whichever way they were typed.
+incident_audit_start_iso: >-
+  {{ incident_audit_start | string | trim
+     | regex_replace('^(\d{2})/(\d{2})/(\d{4})', '\3-\2-\1') }}
+incident_audit_end_iso: >-
+  {{ incident_audit_end | string | trim
+     | regex_replace('^(\d{2})/(\d{2})/(\d{4})', '\3-\2-\1') }}
 
 # --- WAS security auditing --------------------------------------------------
 incident_audit_auditor_id: ""

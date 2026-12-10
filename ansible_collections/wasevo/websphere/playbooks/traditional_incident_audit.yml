@@ -6,6 +6,18 @@
 #
 # AWX: "WAS AIX - Incident audit and analysis" (ci/awx/apply-fixpack.sh).
 
+- name: Check the form, before any server is reached
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  tasks:
+    - name: Check the form's answers
+      ansible.builtin.include_role:
+        name: wasevo.websphere.traditional.incident_audit
+        tasks_from: check.yml
+
 - name: WebSphere security auditing, on the deployment manager
   hosts: "{{ incident_audit_dmgr_hosts | default('dmgr') }}"
   gather_facts: false

@@ -18,6 +18,19 @@ ansible-playbook -i inventories/aix .../traditional_incident_audit.yml \
 | Quand | premier message grave ; rétablissement au `WSVR0001I` / `ADMU3000I` suivant (`WSVR0606W` pour des threads bloqués) |
 | Comment | type d'erreur, piste intégrée, proposition Copilot |
 
+## Formulaire AWX
+
+| Champ | Variable | Vide |
+|---|---|---|
+| Environment (`TEST`, `DEV01`, ... `PROD`) | `was_environment` | obligatoire |
+| Application server (un ou plusieurs, séparés par des virgules) | `incident_audit_server` | tous |
+| Application | `incident_audit_application` | toutes |
+| Incident: from / to (`10/12/2026 08:00`) | `incident_audit_start` / `_end` | dernières heures |
+
+La plage porte sur le **début** de l'incident ; le rétablissement est cherché aussi après la fin.
+L'environnement donne le nom de la cellule et le rapport signale si elle n'est pas sur les
+machines analysées. Il ne choisit pas les machines : c'est le rôle de l'inventaire.
+
 ## Prérequis
 
 - Sécurité globale activée ; le compte `wsadmin` a le rôle **auditor**.

@@ -69,12 +69,12 @@ with open(fake, "w") as handle:
 os.chmod(fake, 0o755)
 
 
-def analyse(provider, env_extra, command=fake):
+def analyse(provider, env_extra, command=fake, **form):
     source = os.path.join(WORK, "input.json")
     with open(source, "w") as handle:
         json.dump({"hosts": [{"host": "secrethost", "raw": raw}], "audit_reports": reports, "audit_state": "activé",
                    "now": "2026-12-10T12:00:00", "start": "2026-12-10 10:01", "hours": 24,
-                   "copilot": {"provider": provider, "command": command}}, handle)
+                   "copilot": {"provider": provider, "command": command}, **form}, handle)
     out = os.path.join(WORK, "out")
     env = dict(os.environ, **env_extra)
     done = subprocess.run([sys.executable, ANALYSE, source, out], capture_output=True, text=True, env=env, check=True)
@@ -99,6 +99,45 @@ check("the log cannot close its own block", sent.count("</journal>") == sent.cou
 
 summary, page = analyse("copilot", {"COPILOT_GITHUB_TOKEN": ""})
 check("no token: report without Copilot", "absent" in summary["copilot"] and "Piste" in page)
+
+raw += "\n" + "\n".join([
+    "@@LOG /p/AppSrv01/logs/server2/SystemOut.log",
+    "[12/10/26 10:30:00:000 CET] 0000004a webapp        E   SRVE0068E: error in shop#web.war",
+    "@@CELL TEST90Cell", "@@APP server1|billing", "@@APP server2|shop",
+])
+
+
+def servers(**form):
+    result = analyse("none", {}, **form)[0]
+    return sorted(set(i["server"] for i in result["incidents"])), result["warnings"]
+
+
+check("no filter: every server", servers()[0] == ["server1", "server2"])
+check("server filter, any case", servers(server="SERVER2")[0] == ["server2"])
+check("application found through serverindex", servers(application="billing")[0] == ["server1"])
+check("unknown server is said, not silent", servers(server="nope")[0] == [] and "introuvable" in servers(server="nope")[1][0])
+check("unknown application is said", "introuvable" in servers(application="nope")[1][0])
+check("application on another server is said", "n'est pas sur" in servers(server="server1", application="shop")[1][0])
+check("wrong environment cell is said", "cellule" in servers(environment="DEV", cell="DEV90Cell")[1][0])
+window = analyse("none", {}, end="2026-12-10 10:10")[0]["incidents"]
+check("window: restoration after its end is still found",
+      [i["restored"] for i in window] == ["10/12/2026 10:20:00"])
+
+COLLECT = os.path.join(COL, "roles", "traditional", "incident_audit", "files", "collect_system.sh")
+profile = os.path.join(WORK, "profiles", "AppSrv01")
+logs = os.path.join(profile, "logs", "server1")
+config = os.path.join(profile, "config", "cells", "TEST90Cell", "nodes", "n1")
+os.makedirs(logs)
+os.makedirs(config)
+with open(os.path.join(logs, "SystemOut.log"), "w") as handle:
+    handle.write("".join("[12/%d/26 10:00:00:000 CET] 0000004a x E   J2CA0045E: day %d\n" % (d, d) for d in (1, 5, 9)))
+with open(os.path.join(config, "serverindex.xml"), "w") as handle:
+    handle.write('<serverEntries xmi:id="a" serverName="server1" serverType="APPLICATION_SERVER">\n'
+                 '  <deployedApplications>billing.ear/deployments/billing</deployedApplications>\n</serverEntries>\n')
+out = subprocess.run(["sh", COLLECT, "400", "1", "202612020000", "MDY", WORK],
+                     capture_output=True, text=True, check=True).stdout
+check("collect: the first lines since the window start", "day 5" in out and "day 1" not in out and "day 9" not in out)
+check("collect: cell and application", "@@CELL TEST90Cell" in out and "@@APP server1|billing" in out)
 
 print("ALL CHECKS PASSED" if not FAILED else "CHECKS FAILED")
 sys.exit(1 if FAILED else 0)

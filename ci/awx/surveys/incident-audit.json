@@ -15,14 +15,69 @@
     },
     {
       "question_name": "Environment",
-      "question_description": "",
+      "question_description": "TEST, DEV, VAL, PREPROD or PROD, with or without two digits: DEV01.",
       "variable": "was_environment",
-      "type": "multiplechoice",
+      "type": "text",
       "required": true,
+      "min": 3,
+      "max": 16,
+      "default": "TEST",
+      "choices": ""
+    },
+    {
+      "question_name": "Application server",
+      "question_description": "JVM name, several separated by commas. Empty: all.",
+      "variable": "incident_audit_server",
+      "type": "text",
+      "required": false,
       "min": 0,
       "max": 1024,
-      "default": "TEST",
-      "choices": "TEST\nDEV\nVAL\nPREPROD\nPROD"
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "Application",
+      "question_description": "Application name as deployed. Empty: all.",
+      "variable": "incident_audit_application",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "Incident: from",
+      "question_description": "2026-12-10 08:00 or 10/12/2026 08:00, server time. Empty: the last hours.",
+      "variable": "incident_audit_start",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "Incident: to",
+      "question_description": "Same format. Empty: now.",
+      "variable": "incident_audit_end",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "Last hours (when no dates)",
+      "question_description": "",
+      "variable": "incident_audit_hours",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
+      "default": "24",
+      "choices": ""
     },
     {
       "question_name": "I confirm this run may touch PRODUCTION",
@@ -34,39 +89,6 @@
       "max": 1024,
       "default": "false",
       "choices": "false\ntrue"
-    },
-    {
-      "question_name": "Hours analysed",
-      "question_description": "",
-      "variable": "incident_audit_hours",
-      "type": "text",
-      "required": false,
-      "min": 0,
-      "max": 1024,
-      "default": "24",
-      "choices": ""
-    },
-    {
-      "question_name": "Window start",
-      "question_description": "YYYY-MM-DD HH:MM, optional.",
-      "variable": "incident_audit_start",
-      "type": "text",
-      "required": false,
-      "min": 0,
-      "max": 1024,
-      "default": "",
-      "choices": ""
-    },
-    {
-      "question_name": "Window end",
-      "question_description": "YYYY-MM-DD HH:MM, optional.",
-      "variable": "incident_audit_end",
-      "type": "text",
-      "required": false,
-      "min": 0,
-      "max": 1024,
-      "default": "",
-      "choices": ""
     },
     {
       "question_name": "Recipients",

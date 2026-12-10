@@ -150,6 +150,46 @@ def parse_audit(text):
     return records
 
 
+def parse_deployments(raw):
+    """(cells, {(server, application)}) from the collection's serverindex lines."""
+    cells, found = set(), set()
+    for line in raw.splitlines():
+        if line.startswith("@@CELL "):
+            cells.add(line[7:])
+        elif line.startswith("@@APP "):
+            server, _, application = line[6:].partition("|")
+            found.add((server, application))
+    return cells, found
+
+
+def select_servers(data, events, deployments):
+    """The servers to search, or None for all, and what to say about it."""
+    notes = []
+    seen = sorted(set(e["server"] for e in events) | set(s for s, _ in deployments), key=str.lower)
+    known = dict((s.lower(), s) for s in seen)
+    selected = None
+    asked = [s.strip() for s in data.get("server", "").split(",") if s.strip()]
+    if asked:
+        selected = set(known[s.lower()] for s in asked if s.lower() in known)
+        missing = [s for s in asked if s.lower() not in known]
+        if missing:
+            notes.append("Serveur d'applications introuvable : %s. Serveurs vus : %s."
+                         % (", ".join(missing), ", ".join(seen) or "aucun"))
+    application = data.get("application", "").strip()
+    if application:
+        name = re.compile(r"(?<![\w.-])%s(?![\w-])" % re.escape(application), re.I)
+        carrying = set(s for s, a in deployments if a.lower() == application.lower())
+        carrying |= set(e["server"] for e in events if name.search(e["text"]))
+        if not carrying:
+            notes.append("Application %s introuvable dans serverindex.xml et dans les journaux. Applications vues : %s."
+                         % (application, ", ".join(sorted(set(a for _, a in deployments))) or "aucune"))
+        elif selected is not None and not selected & carrying:
+            notes.append("L'application %s n'est pas sur le serveur demandé ; elle est sur : %s."
+                         % (application, ", ".join(sorted(carrying))))
+        selected = carrying if selected is None else selected & carrying
+    return selected, notes
+
+
 def parse_collect(raw):
     sections, logs, audit_logs = {}, {}, []
     target = None
@@ -160,7 +200,7 @@ def parse_collect(raw):
             target = logs.setdefault(line[6:], [])
         elif line.startswith("@@AUDITLOG "):
             audit_logs.append(line[11:])
-        elif line.startswith("@@HOST "):
+        elif line.startswith(("@@HOST ", "@@CELL ", "@@APP ")):
             target = None
         elif target is not None:
             target.append(line)
@@ -251,8 +291,14 @@ def main(source, outdir):
         data = json.load(handle)
     order = data.get("date_order", "MDY")
     events, systems, names = [], {}, list(data.get("redact", []))
+    cells, deployments, truncated = set(), set(), []
+    limit = int(data.get("max_lines") or 0)
     for host in data["hosts"]:
         sections, logs, _ = parse_collect(host["raw"])
+        found_cells, found_apps = parse_deployments(host["raw"])
+        cells |= found_cells
+        deployments |= found_apps
+        truncated += [path for path, lines in logs.items() if limit and len(lines) >= limit]
         systems[host["host"]] = sections
         names.append(host["host"])
         for path, lines in logs.items():
@@ -272,8 +318,18 @@ def main(source, outdir):
     start = dt.datetime.fromisoformat(data["start"]) if data.get("start") else None
     if not start:
         start = (end or dt.datetime.fromisoformat(data["now"])) - dt.timedelta(hours=float(data.get("hours", 24)))
-    events = [e for e in events if e["time"] >= start and (not end or e["time"] <= end)]
-    found = incidents(events)
+    events = [e for e in events if e["time"] >= start]
+    selected, notes = select_servers(data, events, deployments)
+    if selected is not None:
+        events = [e for e in events if e["server"] in selected]
+    # The window is when an incident starts: its end may come after it.
+    found = [i for i in incidents(events) if not end or i["start"] <= end]
+    if cells and data.get("cell") and data.get("environment") and data["cell"].lower() not in (c.lower() for c in cells):
+        notes.append("La cellule %s de l'environnement demandé n'est pas sur ces machines (cellules vues : %s)."
+                     % (data["cell"], ", ".join(sorted(cells))))
+    if truncated:
+        notes.append("Journaux tronqués à %d lignes, la période n'est peut-être pas couverte en entier : %s."
+                     % (limit, ", ".join(truncated)))
     found.sort(key=lambda i: (len(i["events"]), i["start"]), reverse=True)
 
     answer, note = ("", "Aucun incident : Copilot non interrogé.") if not found else \
@@ -283,6 +339,15 @@ def main(source, outdir):
             "<p>%s - environnement %s - période du %s au %s</p>" % (
                 html.escape(data.get("cell", "")), html.escape(data.get("environment") or "non précisé"),
                 moment(start), moment(end, "moment de la collecte"))]
+    body.append("<h2>Recherche demandée</h2>" + table(["Critère", "Valeur"], [
+        ["Environnement", data.get("environment") or "non précisé"],
+        ["Serveur d'applications", data.get("server") or "tous"],
+        ["Application", data.get("application") or "toutes"],
+        ["Serveurs analysés", "tous" if selected is None else ", ".join(sorted(selected)) or "aucun"],
+        ["Début d'incident entre", "%s et %s" % (moment(start), moment(end, "la collecte"))],
+    ]))
+    for text in notes:
+        body.append("<p><b>Attention : %s</b></p>" % html.escape(text))
     body.append("<p><b>Audit de sécurité WebSphere : %s.</b></p>" % html.escape(data.get("audit_state", "inconnu")))
     if not found:
         body.append("<h2>Aucun incident détecté</h2><p>Aucun message d'erreur retenu dans la période.</p>")
@@ -328,7 +393,8 @@ def main(source, outdir):
     summary = {"incidents": [{"server": i["server"], "host": i["host"], "component": i["component"],
                               "type": i["type"], "start": moment(i["start"]), "restored": moment(i["restored"]),
                               "users": sorted(set(r["user"] for r in who(i, records)))} for i in found],
-               "copilot": note, "audit_records": len(records)}
+               "copilot": note, "audit_records": len(records), "warnings": notes,
+               "servers": "tous" if selected is None else sorted(selected)}
     os.makedirs(outdir, exist_ok=True)
     for name, content in (("rapport.html", page), ("rapport.json", json.dumps(summary, ensure_ascii=False, indent=2))):
         with open(os.open(os.path.join(outdir, name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),

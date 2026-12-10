@@ -1,0 +1,42 @@
+---
+# The form's answers, before any server is reached.
+- name: The environment must be one of the site's families
+  ansible.builtin.assert:
+    that:
+      - >-
+        was_environment | string | trim | upper
+        is match('^(TEST|DEV|VAL|PREPROD|PROD)([0-9]{2})?$')
+    fail_msg: "Environment {{ was_environment }}: TEST, DEV, VAL, PREPROD or PROD, with or without two digits (DEV01)."
+    quiet: true
+  when: was_environment | default('', true) | string | trim | length > 0
+
+- name: Server and application names must be names
+  ansible.builtin.assert:
+    that:
+      - incident_audit_server | string is match('^[A-Za-z0-9_.\- ,]*$')
+      - incident_audit_application | string is match('^[A-Za-z0-9_.\- ]*$')
+    fail_msg: "Application server or application: letters, digits, space, _ . - (and commas between servers)."
+    quiet: true
+
+- name: The window must be written as a date and a time
+  ansible.builtin.assert:
+    that:
+      - item | length == 0 or item is match('^[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}$')
+    fail_msg: "Window bound {{ item }}: write 2026-12-10 08:00 or 10/12/2026 08:00."
+    quiet: true
+  loop:
+    - "{{ incident_audit_start_iso }}"
+    - "{{ incident_audit_end_iso }}"
+
+# to_datetime refuses an impossible date (31/02) on its own.
+- name: The window must end after it starts
+  ansible.builtin.assert:
+    that:
+      - >-
+        (incident_audit_end_iso | to_datetime('%Y-%m-%d %H:%M'))
+        > (incident_audit_start_iso | to_datetime('%Y-%m-%d %H:%M'))
+    fail_msg: "The window ends ({{ incident_audit_end_iso }}) before it starts ({{ incident_audit_start_iso }})."
+    quiet: true
+  when:
+    - incident_audit_start_iso | length > 0
+    - incident_audit_end_iso | length > 0
