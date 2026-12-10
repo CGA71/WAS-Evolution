@@ -7,6 +7,7 @@ import os
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 COL = os.path.join(ROOT, "ansible_collections", "wasevo", "websphere")
@@ -138,6 +139,17 @@ out = subprocess.run(["sh", COLLECT, "400", "1", "202612020000", "MDY", WORK],
                      capture_output=True, text=True, check=True).stdout
 check("collect: the first lines since the window start", "day 5" in out and "day 1" not in out and "day 9" not in out)
 check("collect: cell and application", "@@CELL TEST90Cell" in out and "@@APP server1|billing" in out)
+
+check("html delivery by default", analyse("none", {})[0]["attachment"] == "rapport.html")
+raw += "\n@@LOG /p/AppSrv01/logs/server3/SystemOut.log\n[12/10/26 10:40:00:000 CET] 0000004a x E   password=Hunter3"
+name = analyse("none", {}, delivery="package", environment="DEV01")[0]["attachment"]
+with zipfile.ZipFile(os.path.join(WORK, "out", name)) as package:
+    names = package.namelist()
+    content = b"".join(package.read(n) for n in names)
+check("package: report and evidence", "rapport.html" in names and any(n.startswith("journaux/") for n in names)
+      and any(n.startswith("audit/") for n in names))
+check("html report: passwords masked", "Hunter" not in analyse("none", {})[1])
+check("package: passwords masked", b"Hunter3" not in content and b"Hunter2" not in content)
 
 print("ALL CHECKS PASSED" if not FAILED else "CHECKS FAILED")
 sys.exit(1 if FAILED else 0)

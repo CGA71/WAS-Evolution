@@ -10,6 +10,13 @@
     quiet: true
   when: was_environment | default('', true) | string | trim | length > 0
 
+- name: The delivery must be one the role knows
+  ansible.builtin.assert:
+    that:
+      - incident_audit_delivery in ['html', 'package']
+    fail_msg: "incident_audit_delivery is {{ incident_audit_delivery }}: html or package."
+    quiet: true
+
 - name: Server and application names must be names
   ansible.builtin.assert:
     that:

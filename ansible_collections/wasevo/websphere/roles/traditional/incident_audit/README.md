@@ -31,6 +31,13 @@ La plage porte sur le **début** de l'incident ; le rétablissement est cherché
 L'environnement donne le nom de la cellule et le rapport signale si elle n'est pas sur les
 machines analysées. Il ne choisit pas les machines : c'est le rôle de l'inventaire.
 
+## Livrable (`incident_audit_delivery`)
+
+- `html` : le rapport `rapport.html` en pièce jointe.
+- `package` : une archive zip avec `rapport.html`, `rapport.json`, les extraits de journaux,
+  les commandes système et la sortie du lecteur d'audit. Les mots de passe et jetons repérés
+  sont masqués, mais le package garde noms, adresses et utilisateurs : à diffuser en conséquence.
+
 ## Prérequis
 
 - Sécurité globale activée ; le compte `wsadmin` a le rôle **auditor**.

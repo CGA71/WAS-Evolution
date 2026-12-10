@@ -58,6 +58,9 @@ incident_audit_copilot_timeout: 180
 incident_audit_redact: []
 
 # --- Mail -------------------------------------------------------------------
+# html: the report alone. package: a zip - the report, its JSON, the log
+# extracts, the system commands and the audit reader's output.
+incident_audit_delivery: html
 incident_audit_mail_enabled: true
 incident_audit_mail_to: ""
 incident_audit_mail_from: was-audit@localhost

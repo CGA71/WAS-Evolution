@@ -91,6 +91,17 @@
       "choices": "false\ntrue"
     },
     {
+      "question_name": "Result as",
+      "question_description": "html: the report alone. package: a zip with the report and its evidence.",
+      "variable": "incident_audit_delivery",
+      "type": "multiplechoice",
+      "required": true,
+      "min": 0,
+      "max": 1024,
+      "default": "html",
+      "choices": "html\npackage"
+    },
+    {
       "question_name": "Recipients",
       "question_description": "Addresses separated by commas.",
       "variable": "incident_audit_mail_to",

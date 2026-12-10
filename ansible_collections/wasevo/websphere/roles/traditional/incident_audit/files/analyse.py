@@ -16,6 +16,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 
 # code prefix -> (component, error type, built-in proposal)
 RULES = [
@@ -207,10 +208,16 @@ def parse_collect(raw):
     return sections, logs, audit_logs
 
 
-def redact(text, names):
+def mask_secrets(text):
+    """Passwords and tokens: masked in everything that leaves the controller."""
     text = re.sub(r"(?i)((?:password|passwd|pwd|secret|token|credential)\w*\W{0,3}[=: ] *)\S+", r"\1<secret>", text)
     text = re.sub(r"(?i)(authorization: *\w+ +)\S+", r"\1<secret>", text)
-    text = re.sub(r"\{xor\}\S+", "<secret>", text)
+    return re.sub(r"\{xor\}\S+", "<secret>", text)
+
+
+def redact(text, names):
+    """For Copilot: the secrets, and whatever says who and where."""
+    text = mask_secrets(text)
     text = re.sub(r"\b[\w.+-]+@[\w-]+(\.[\w-]+)+\b", "<mail>", text)
     text = re.sub(r"(?i)\b(?:cn|uid|ou|dc|o)=[^,;\n\]]+(?:,\s*(?:cn|uid|ou|dc|o|c)=[^,;\n\]]+)*", "<dn>", text)
     text = re.sub(r"\b(?:\d{1,3}\.){3}\d{1,3}\b", "<ip>", text)
@@ -286,9 +293,39 @@ def who(inc, records):
     return [r for r in records if r["time"] and low <= r["time"] <= high and r["user"]]
 
 
+def write_package(path, page, summary, data):
+    """The report with the evidence it was built from, secrets masked."""
+    def safe(value):
+        return re.sub(r"[^A-Za-z0-9_.-]", "_", value)[-80:]
+
+    with open(os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "wb") as raw_file:
+        with zipfile.ZipFile(raw_file, "w", zipfile.ZIP_DEFLATED) as package:
+            package.writestr("rapport.html", page)
+            package.writestr("rapport.json", summary)
+            for host in data["hosts"]:
+                sections, logs, _ = parse_collect(host["raw"])
+                where = safe(host["host"])
+                for index, (log, lines) in enumerate(sorted(logs.items()), 1):
+                    name = "%s_%s" % (os.path.basename(os.path.dirname(log)), os.path.basename(log))
+                    package.writestr("journaux/%s/%02d_%s" % (where, index, safe(name)),
+                                     mask_secrets("\n".join([log] + lines)))
+                for section, lines in sections.items():
+                    package.writestr("systeme/%s/%s.txt" % (where, safe(section)), mask_secrets("\n".join(lines)))
+            for index, report in enumerate(data.get("audit_reports", []), 1):
+                if report.get("text"):
+                    package.writestr("audit/%02d_%s.html" % (index, safe(os.path.basename(report["log"]))),
+                                     mask_secrets(report["text"]))
+
+
 def main(source, outdir):
     with open(source, encoding="utf-8") as handle:
         data = json.load(handle)
+    # Before anything reads them: no password reaches the report, the package,
+    # the mail or Copilot.
+    for host in data["hosts"]:
+        host["raw"] = mask_secrets(host["raw"])
+    for report in data.get("audit_reports", []):
+        report["text"] = mask_secrets(report.get("text", ""))
     order = data.get("date_order", "MDY")
     events, systems, names = [], {}, list(data.get("redact", []))
     cells, deployments, truncated = set(), set(), []
@@ -400,6 +437,14 @@ def main(source, outdir):
         with open(os.open(os.path.join(outdir, name), os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600),
                   "w", encoding="utf-8") as handle:
             handle.write(content)
+    attachment = "rapport.html"
+    if data.get("delivery") == "package":
+        attachment = "audit-incident-%s-%s.zip" % (
+            re.sub(r"[^A-Za-z0-9]", "", data.get("environment", "")) or "was",
+            re.sub(r"[^0-9]", "", data.get("now", ""))[:12])
+        write_package(os.path.join(outdir, attachment), page,
+                      json.dumps(summary, ensure_ascii=False, indent=2), data)
+    summary["attachment"] = attachment
     print(json.dumps(summary, ensure_ascii=False))
 
 
