@@ -1,63 +1,106 @@
 ---
-# IHS and plugin fix pack, around the Apache instances. No environment: the
-# versions, homes and instances come from the form or the inventory.
+# Stop the server's Apache instances, apply the IHSPLG fix pack, start them.
 #
-#   1. check the versions installed, the share and the packages (nothing is
-#      changed); when everything is already at the level, stop here;
-#   2. stop the instances (role ihs: the form's list, else the IHS home);
-#   3. apply the fix pack (was_fixpack, component.yml);
-#   4. start the instances.
+#   1. the environment's configuration says which instances the server has;
+#   2. every instance is stopped at once - apachectl -k stop, killed past
+#      ihs_stop_timeout;
+#   3. IHS and the plugin are updated from the rendered response file
+#      (was_fixpack, tasks/response_files.yml, component IHSPLG), which also
+#      updates the Java SDK they carry;
+#   4. every instance is started again, and must be running.
 #
 # When the fix pack fails, the instances stay stopped: starting binaries a
 # failed update left half-written is not a decision a playbook takes.
 
-- name: IHS fix pack - the component must be IHS, the plugin or their SDK
+- name: IHS fix pack - resolve the model and the environment
+  ansible.builtin.include_role:
+    name: wasevo.websphere.model
+
+- name: IHS fix pack - load the environment's configuration
+  ansible.builtin.include_role:
+    name: wasevo.websphere.env_config
+
+- name: IHS fix pack - the server's instances
+  ansible.builtin.set_fact:
+    _ihs_server: "{{ imcl_server | default('', true) or inventory_hostname }}"
+    _ihs_instances: >-
+      {%- set out = [] -%}
+      {%- set srv = imcl_server | default('', true) or inventory_hostname -%}
+      {%- for i in ((imcl_servers | default({}))[srv] | default({})).IHSPLG | default([]) -%}
+      {%-   set _ = out.append(i.location | default(imcl_ihs_base ~ '/' ~ (i.site | default('') | upper))) -%}
+      {%- endfor -%}{{ out }}
+
+- name: IHS fix pack - the server must have IHS instances in the configuration
   ansible.builtin.assert:
     that:
-      - _asked | length > 0
-      - _asked | difference(['ihs', 'plg', 'ihs-plg', 'sdk']) | length == 0
+      - _ihs_instances | length > 0
     fail_msg: >-
-      fixpack_component is "{{ _asked | join(', ') }}": this job takes ihs,
-      plg, ihs-plg and sdk (the Java SDK of IHS and the plugin).
-    quiet: true
-  vars:
-    _raw: "{{ fixpack_component | default(ihs_fixpack_component, true) }}"
-    _asked: >-
-      {{ (_raw.split(',') if _raw is string else _raw | list)
-         | map('trim') | map('lower') | reject('equalto', '') | list }}
+      {{ was_environment }} declares no IHS instance for the server
+      "{{ _ihs_server }}" in {{ env_config_file | basename }} (component
+      IHSPLG). Answer the form's "Server" question with a server of the file,
+      or declare its instances.
+    success_msg: "{{ _ihs_server }}: {{ _ihs_instances | join(', ') }}"
 
-- name: IHS fix pack - check before stopping anything
-  ansible.builtin.include_role:
-    name: wasevo.websphere.traditional.was_fixpack
-    apply:
-      become: true
+- name: IHS fix pack - the control script, on the server
+  ansible.builtin.copy:
+    src: ihs_control.sh
+    dest: "{{ ihs_control_script }}"
+    mode: "0700"
+  become: true
+  check_mode: false
+
+- name: IHS fix pack - the instances now
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', ihs_control_script, 'status'] + _ihs_instances }}"
+  environment: "{{ _ihs_env }}"
+  register: _ihs_before
+  changed_when: false
+  check_mode: false
+  become: true
   vars:
-    fixpack_component: "{{ ihs_fixpack_component }}"
-    fixpack_sdk_homes: "{{ ihs_fixpack_sdk_homes }}"
-    fixpack_plan_only: true
+    wasevo_become_as: "{{ ihs_control_become_as }}"
+
+- name: IHS fix pack - report
+  ansible.builtin.debug:
+    msg: "{{ _ihs_before.stdout_lines }}"
 
 - name: IHS fix pack - stop, update, start
-  when: _fp_todo | length > 0
+  when: not ansible_check_mode
   block:
 
     - name: IHS fix pack - stop every instance
-      ansible.builtin.include_role:
-        name: wasevo.websphere.traditional.ihs
+      ansible.builtin.command:
+        argv: "{{ ['/bin/sh', ihs_control_script, 'stop'] + _ihs_instances }}"
+      environment: "{{ _ihs_env }}"
+      register: _ihs_stop
+      changed_when: _ihs_stop.stdout is search('[|](stopped|killed)[|]')
+      failed_when: _ihs_stop.rc != 0 or _ihs_stop.stdout is search('[|]STILL-RUNNING[|]')
+      become: true
       vars:
-        ihs_action: stop
+        wasevo_become_as: "{{ ihs_control_become_as }}"
 
-    - name: IHS fix pack - update
+    - name: IHS fix pack - stopped
+      ansible.builtin.debug:
+        msg: "{{ _ihs_stop.stdout_lines }}"
+
+    - name: IHS fix pack - update IHS and the plugin
       ansible.builtin.include_role:
         name: wasevo.websphere.traditional.was_fixpack
-        apply:
-          become: true
+        tasks_from: response_files
       vars:
-        fixpack_component: "{{ ihs_fixpack_component }}"
-        fixpack_sdk_homes: "{{ ihs_fixpack_sdk_homes }}"
-        fixpack_plan_only: false
+        imcl_selected_components: [IHSPLG]
 
     - name: IHS fix pack - start every instance
-      ansible.builtin.include_role:
-        name: wasevo.websphere.traditional.ihs
+      ansible.builtin.command:
+        argv: "{{ ['/bin/sh', ihs_control_script, 'start'] + _ihs_instances }}"
+      environment: "{{ _ihs_env }}"
+      register: _ihs_start
+      changed_when: _ihs_start.stdout is search('[|]started[|]')
+      failed_when: _ihs_start.rc != 0 or _ihs_start.stdout is search('[|]FAILED[|]')
+      become: true
       vars:
-        ihs_action: start
+        wasevo_become_as: "{{ ihs_control_become_as }}"
+
+    - name: IHS fix pack - started
+      ansible.builtin.debug:
+        msg: "{{ _ihs_start.stdout_lines }}"
