@@ -379,6 +379,7 @@ stub-unit:
   script:
     - bash ci/run-stub-tests.sh
     - python3 ci/test-incident-audit.py
+    - python3 ci/test-awx-transfer.py
 
 # The certificate and application portals' logic - status for today, newest report per cell,
 # actions per issuer, extra vars of a launch - without a browser and without

@@ -14,6 +14,9 @@ bash ci/awx/apply-survey.sh                 #    (run by 1) the survey and the J
 AWX_ORGANIZATION="Client A" AWX_INVENTORY="Client A - WAS" \
     bash ci/awx/apply-certificates.sh       # certificate templates, per organisation
 
+python3 ci/awx/awx-transfer.py export -o awx.json --project "WAS Evolution" --all-workflows
+python3 ci/awx/awx-transfer.py import awx.json --dry-run   # on another AWX / sur un autre AWX (install.md §6)
+
 bash ci/release.sh 0.2.0                    # galaxy.yml -> 0.2.0, tag v0.2.0, pushed
 bash ci/awx/promote.sh v0.2.0               # the project runs v0.2.0 / le projet exécute v0.2.0
 bash ci/awx/promote.sh                      # which version it runs / quelle version il exécute
