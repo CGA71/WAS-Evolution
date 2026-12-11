@@ -8,7 +8,8 @@
 #   WAS / IHS / PLG / SDK version   the level to come back to - older than
 #                                   the one installed, only those of the
 #                                   components chosen
-#   homes          the inventory's was_home, ihs_home, plugin_home
+#   IHS / PLG home  fixpack_ihs_home, fixpack_plg_home - empty: the inventory's
+#                  ihs_home, plugin_home (WAS: was_home)
 #
 # For each product: the version installed is read; when the version asked is
 # older, its full package name is read from its repository on the share

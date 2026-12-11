@@ -56,6 +56,28 @@
       "max": 16,
       "default": "",
       "choices": ""
+    },
+    {
+      "question_name": "IHS home",
+      "question_description": "The IBM HTTP Server installation directory, e.g. /usr/IBM/IHS9. Empty: the inventory's ihs_home.",
+      "variable": "fixpack_ihs_home",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "PLG home",
+      "question_description": "The web server plugin installation directory, e.g. /usr/IBM/Plugins9. Empty: the inventory's plugin_home.",
+      "variable": "fixpack_plg_home",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
+      "default": "",
+      "choices": ""
     }
   ]
 }
