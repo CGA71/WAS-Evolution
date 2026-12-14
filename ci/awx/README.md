@@ -23,6 +23,10 @@ Without a terminal (or to skip the questions) / Sans terminal (ou pour sauter le
 ```sh
 export AWX_TOKEN_FILE=~/.awx-token          # optional: replaces the password / optionnel : remplace le mot de passe
 
+bash ci/awx/apply-all.sh                    # ALL of the below, in order, asked once / TOUT ce qui suit, dans l'ordre, une seule saisie
+bash ci/awx/apply-all.sh --from fixpack     # resume after a failure / reprendre après un échec
+bash ci/awx/apply-all.sh --only cacerts     # some steps only / certaines étapes seulement (--list)
+
 bash ci/awx/apply-cell-workflow.sh          # 1. inventory, templates 0-8, workflow, survey
 bash ci/awx/apply-templates.sh              # 2. configuration templates 9-23
 bash ci/awx/apply-survey.sh                 #    (run by 1) the survey and the Job type prompt

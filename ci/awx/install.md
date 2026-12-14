@@ -39,6 +39,23 @@ export AWX_TOKEN_FILE=~/.awx-token     # optionnel : jeton AWX, à la place du m
 
 ## 3. Ordre des scripts
 
+Tout d'un coup, dans cet ordre, l'instance AWX, le compte AD et le mot de
+passe demandés une seule fois (le mot de passe est vérifié avant la première
+étape) :
+
+```sh
+bash ci/awx/apply-all.sh                      # toutes les étapes
+bash ci/awx/apply-all.sh --list               # promote cell-workflow templates survey cacerts fixpack application-workflows certificates
+bash ci/awx/apply-all.sh --from fixpack       # reprendre là où un échec a arrêté
+bash ci/awx/apply-all.sh --only survey,cacerts
+AWX_PROMOTE=v0.2.0 bash ci/awx/apply-all.sh   # le projet passé en v0.2.0 d'abord
+```
+
+Le premier échec arrête tout et affiche le `--from` qui reprend. `cacerts`
+passe avant `fixpack` (que `AWX_FIXPACK_CACERTS_GROUP` y raccorde) ;
+`certificates` prend l'inventaire `WAS AIX` sauf `AWX_CERT_INVENTORY` ou
+`AWX_PORTAL_INVENTORY`. Ou script par script :
+
 ```sh
 bash ci/awx/apply-cell-workflow.sh            # 1
 bash ci/awx/apply-templates.sh                # 2
