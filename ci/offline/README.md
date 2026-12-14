@@ -34,3 +34,23 @@ Changing `CI_BASE_IMAGE` to another Python than 3.12 means new wheels: set `--py
 The jobs ask `pull_policy: if-not-present`: Docker uses the image the runner already has and pulls nothing. The runner must allow that policy — in its `config.toml`, `[runners.docker]` `pull_policy = ["if-not-present"]` (or `allowed_pull_policies` including it). A runner that has never had `python:3.12-slim` needs it once, from a local registry (set `CI_BASE_IMAGE` to it) or loaded from an archive (`docker load -i python-3.12-slim.tar`, the archive made with `docker save` where the image exists).
 
 Les jobs demandent `pull_policy: if-not-present` : Docker utilise l'image que le runner a déjà et ne tire rien. Le runner doit autoriser cette politique — dans son `config.toml`, `[runners.docker]` `pull_policy = ["if-not-present"]` (ou `allowed_pull_policies` qui l'inclut). Un runner qui n'a jamais eu `python:3.12-slim` en a besoin une fois, depuis un registre local (y faire pointer `CI_BASE_IMAGE`) ou chargée depuis une archive (`docker load -i python-3.12-slim.tar`, archive faite par `docker save` là où l'image existe).
+
+### Docker Swarm
+
+The runner runs as a Swarm service; its `docker` executor starts the job containers on the daemon of the node the runner's container is on, and Swarm may move that container to another node. So the base image must be on **every node that can host the runner** — or in a registry inside the swarm, which every node reaches without internet:
+
+```
+# once, on a node that has the image (or that had internet once)
+docker save python:3.12-slim -o python-3.12-slim.tar
+# on each node of the swarm
+docker load -i python-3.12-slim.tar
+
+# or: a registry service in the swarm, the image pushed into it once
+docker service create --name registry --publish 5000:5000 registry:2
+docker tag python:3.12-slim 127.0.0.1:5000/python:3.12-slim && docker push 127.0.0.1:5000/python:3.12-slim
+# then CI_BASE_IMAGE = <registry address>:5000/python:3.12-slim (CI/CD variable)
+```
+
+Pinning the runner service to one node (`docker service update --constraint-add node.hostname==<node> <runner service>`) is the other way: then that node alone needs the image.
+
+Le runner tourne comme service Swarm ; son exécuteur `docker` lance les conteneurs des jobs sur le démon du nœud où se trouve le conteneur du runner, et Swarm peut déplacer ce conteneur. L'image de base doit donc être sur **chaque nœud qui peut héberger le runner** — ou dans un registre interne au swarm, joignable par tous les nœuds sans internet (commandes ci-dessus). Contraindre le service du runner à un seul nœud est l'autre solution : seul ce nœud a alors besoin de l'image.
