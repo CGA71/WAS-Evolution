@@ -27,6 +27,13 @@
 #        WAS, SDK, IHS, plugin back to an older level (imcl rollback), the
 #        processes of the homes stopped beforehand (surveys/fixpack-rollback.json)
 #
+# Optional, AWX_FIXPACK_CACERTS_GROUP=<group of inventories/cacerts>: the
+# workflow rebuilds the WebSphere cacerts of that group right after the WAS
+# fix pack, the JVMs still stopped - "WAS AIX - cacerts: update"
+# (apply-cacerts.sh, run first), on its own inventory. The fix pack ships a
+# vanilla cacerts; the JVMs then start with the site's certificates. Without
+# the variable the workflow is unchanged.
+#
 # The fix pack jobs and the workflow ask Environment and Server
 # (surveys/fixpack-target.json); the workflow also asks whether the shared
 # class cache is purged before the start (surveys/jvm-class-cache.json) -
@@ -59,6 +66,8 @@ START_JT="WAS AIX - JVM start by batch"
 DMGR_JT="WAS AIX - Fix pack: deployment manager"
 IHS_JT="WAS AIX - Fix pack: IHS and plugin"
 ROLLBACK_JT="WAS AIX - Fix pack: come back"
+CACERTS_JT="WAS AIX - cacerts: update"
+CACERTS_GROUP="${AWX_FIXPACK_CACERTS_GROUP:-}"
 JVM_BATCHES=(512 1024 1536 2048)
 COL=ansible_collections/wasevo/websphere/playbooks
 
@@ -289,6 +298,12 @@ for b in "${JVM_BATCHES[@]}"; do
 done
 CHAIN+=("$(add_node "$STOP_ID" "stop-nodeagent" '{"jvm_batch": "NODEAGENT"}')")
 CHAIN+=("$(add_node "$FIXPACK_ID" "fixpack-was" '{"imcl_selected_components": ["WAS"]}')")
+if [ -n "$CACERTS_GROUP" ]; then
+    CACERTS_ID="$(id_of job_templates "$CACERTS_JT")"
+    [ -n "$CACERTS_ID" ] || die "no template \"$CACERTS_JT\" - run apply-cacerts.sh first"
+    CHAIN+=("$(add_node "$CACERTS_ID" "cacerts" \
+        "$(py 'import json,sys;print(json.dumps({"target_env_group": sys.argv[1], "deployment_targets": ""}))' "$CACERTS_GROUP")")")
+fi
 CHAIN+=("$(add_node "$START_ID" "start-nodeagent" '{"jvm_batch": "NODEAGENT"}')")
 for b in "${JVM_BATCHES[@]}"; do
     CHAIN+=("$(add_node "$START_ID" "start-$b" "{\"jvm_batch\": \"$b\"}")")
@@ -301,7 +316,7 @@ for node in "${CHAIN[@]}"; do
     fi
     prev="$node"
 done
-ok "${#CHAIN[@]} nodes: stop ${JVM_BATCHES[*]} NODEAGENT -> fix pack WAS -> start NODEAGENT ${JVM_BATCHES[*]}"
+ok "${#CHAIN[@]} nodes: stop ${JVM_BATCHES[*]} NODEAGENT -> fix pack WAS${CACERTS_GROUP:+ -> cacerts $CACERTS_GROUP} -> start NODEAGENT ${JVM_BATCHES[*]}"
 
 say "Done"
 printf '   Launch it in AWX:\n     %s\n' \

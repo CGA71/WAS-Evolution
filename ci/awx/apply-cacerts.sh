@@ -12,8 +12,18 @@
 # The inventory's vault.yml files hold cacerts_storepass: the template needs
 # the Vault credential that opens them (AWX_CACERTS_VAULT_CRED), and the
 # Machine credential of the account that reaches those hosts
-# (AWX_CACERTS_MACHINE_CRED). deployment_targets, a list, is not in the form:
-# pass it in the launch's variables to deploy to some hosts of the group only.
+# (AWX_CACERTS_MACHINE_CRED).
+#
+# The form: "Inventory group" becomes a list of the groups of hosts.yml, read
+# here, so a launch cannot name a group that does not exist; "Deployment
+# targets" takes hosts separated by commas, empty for the whole group.
+#
+# A weekly run, optional: AWX_CACERTS_SCHEDULE_GROUP=<group> creates the
+# schedule "WAS AIX - cacerts: weekly <group>" (AWX_CACERTS_RRULE, Monday
+# 06:00 Paris by default). A compliant group comes out ALREADY_COMPLIANT and
+# nothing is touched; a host that drifted is put back. Without the variable,
+# no schedule is created and an existing one is left as it is.
+#
 # Re-runnable: everything is patched by name.
 
 set -euo pipefail
@@ -28,6 +38,8 @@ MACHINE_CRED="${AWX_CACERTS_MACHINE_CRED:-${AWX_MACHINE_CRED:-ServeurAIX (ansibl
 VAULT_CRED="${AWX_CACERTS_VAULT_CRED:-WAS cacerts vault}"
 EE_TEMPLATE="${AWX_EE_TEMPLATE:-WAS AIX - 2. Fix packs: Installation Manager}"
 CACERTS_JT="WAS AIX - cacerts: update"
+SCHEDULE_GROUP="${AWX_CACERTS_SCHEDULE_GROUP:-}"
+SCHEDULE_RRULE="${AWX_CACERTS_RRULE:-DTSTART;TZID=Europe/Paris:20261221T060000 RRULE:FREQ=WEEKLY;BYDAY=MO;INTERVAL=1}"
 COL=ansible_collections/wasevo/websphere/playbooks
 
 say() { printf '\n== %s\n' "$*"; }
@@ -202,7 +214,59 @@ attach_cred "$JT_ID" "$MACHINE_CRED_ID" || die "$CACERTS_JT has no Machine crede
 attach_cred "$JT_ID" "$VAULT_CRED_ID" || die "$CACERTS_JT has no Vault credential: cacerts_storepass cannot be read"
 ok "$CACERTS_JT: credentials $(api GET "/job_templates/$JT_ID/credentials/" | py 'import sys,json
 print(", ".join(c["name"] for c in json.load(sys.stdin).get("results", [])))')"
-form "job_templates/$JT_ID" cacerts-update.json "$CACERTS_JT"
+
+# The groups of the inventory, read from hosts.yml, become the choices of
+# "Inventory group". Without PyYAML the question stays a free text.
+SURVEY="$WORKDIR/cacerts-update.json"
+py 'import json,sys
+src, out, inv = sys.argv[1:4]
+spec = json.load(open(src, encoding="utf-8"))
+try:
+    import yaml
+    data = yaml.safe_load(open(inv, encoding="utf-8"))
+except Exception as e:
+    print("   --    inventory groups not read (%s): Inventory group stays a text" % e, file=sys.stderr)
+    data = None
+groups = []
+def walk(node):
+    for name, sub in ((node or {}).get("children") or {}).items():
+        if name not in ("local", "ungrouped") and name not in groups:
+            groups.append(name)
+        walk(sub)
+if data:
+    walk(data.get("all") or {})
+if groups:
+    q = spec["spec"][0]
+    q["type"] = "multiplechoice"
+    q["choices"] = "\n".join(groups)
+    q["default"] = ""
+json.dump(spec, open(out, "w", encoding="utf-8"))' \
+    "$HERE/surveys/cacerts-update.json" "$SURVEY" "$HERE/../../$INVENTORY_FILE"
+form "job_templates/$JT_ID" "$SURVEY" "$CACERTS_JT"
+
+if [ -n "$SCHEDULE_GROUP" ]; then
+    say "Schedule"
+    SCHED_NAME="WAS AIX - cacerts: weekly $SCHEDULE_GROUP"
+    py 'import json,sys
+print(json.dumps({"name": sys.argv[1], "rrule": sys.argv[2], "enabled": True, "job_type": "run",
+                  "extra_data": {"target_env_group": sys.argv[3], "deployment_targets": ""}}))' \
+        "$SCHED_NAME" "$SCHEDULE_RRULE" "$SCHEDULE_GROUP" > "$BODY"
+    SCHED_ID="$(api GET "/job_templates/$JT_ID/schedules/?name=$(py 'import sys,urllib.parse;print(urllib.parse.quote(sys.argv[1]))' "$SCHED_NAME")" \
+        | py 'import sys,json
+r = json.load(sys.stdin).get("results", [])
+print(r[0]["id"] if r else "")')"
+    if [ -n "$SCHED_ID" ]; then
+        api PATCH "/schedules/$SCHED_ID/" --data-binary "@$BODY" >/dev/null || die "could not update the schedule"
+        ok "updated  $SCHED_NAME (id $SCHED_ID)"
+    else
+        SCHED_ID="$(api POST "/job_templates/$JT_ID/schedules/" --data-binary "@$BODY" | py 'import sys,json
+d = json.load(sys.stdin)
+if "id" not in d:
+    raise SystemExit("refused: " + json.dumps(d)[:400])
+print(d["id"])')" || die "could not create the schedule"
+        ok "created  $SCHED_NAME (id $SCHED_ID)"
+    fi
+fi
 
 say "Done"
 printf '   Launch it in AWX:\n     %s\n' \

@@ -49,12 +49,24 @@ primary_host: >-
 #
 # deployment_targets peut être fourni par AWX.
 # En son absence, tous les hôtes du play sont sélectionnés.
+#
+# Une liste (extra vars) est prise telle quelle, comme à l'origine. Un texte
+# (formulaire AWX : "hôte1,hôte2") est découpé sur les virgules ; un texte
+# vide vaut "tous les hôtes du play", comme l'absence de la variable.
 # ============================================================================
 
 selected_deployment_targets: >-
   {{
-    deployment_targets
-    | default(ansible_play_hosts_all)
+    ansible_play_hosts_all
+    if (
+      deployment_targets is not defined
+      or (deployment_targets is string and deployment_targets | trim | length == 0)
+    )
+    else (
+      deployment_targets.split(',') | map('trim') | reject('equalto', '') | list
+      if deployment_targets is string
+      else deployment_targets
+    )
   }}
 
 

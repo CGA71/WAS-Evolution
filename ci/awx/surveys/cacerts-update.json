@@ -4,12 +4,23 @@
   "spec": [
     {
       "question_name": "Inventory group",
-      "question_description": "A group of the cacerts inventory: an environment, or one production perimeter. Its primary host (was_primary_host) builds the candidate; every host of the group receives it, one at a time, unless deployment_targets is passed at launch (a list of hosts of that group).",
+      "question_description": "A group of the cacerts inventory: an environment, or one production perimeter. Its primary host (was_primary_host) builds the candidate. apply-cacerts.sh turns this question into a list of the groups of inventories/cacerts/hosts.yml.",
       "variable": "target_env_group",
       "type": "text",
       "required": true,
       "min": 1,
       "max": 64,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "Deployment targets",
+      "question_description": "Hosts of that group to deploy to, separated by commas. Empty: every host of the group, one at a time. A host outside the group stops the job before anything is deployed.",
+      "variable": "deployment_targets",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
       "default": "",
       "choices": ""
     }
