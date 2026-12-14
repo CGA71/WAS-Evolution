@@ -1,0 +1,8 @@
+# The collections the CI installs, from ci/offline/collections only. A
+# superset of collections/requirements.yml, with the dependency
+# community.general declares. Versions: the tarballs' names.
+ansible.posix 2.2.2
+community.general 14.1.0
+community.library_inventory_filtering_v1 1.1.5
+kubernetes.core 7.0.0
+community.okd 6.0.0

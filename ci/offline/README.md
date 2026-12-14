@@ -1,0 +1,36 @@
+# ci/offline — the CI toolchain, in the repository
+
+**EN** — Everything the pipeline installs, committed here so that a pipeline never reaches the internet. Each job checks this directory against `SHA256SUMS`, then installs from it with no network ([`install.sh`](install.sh)). Built for the jobs' base image, `CI_BASE_IMAGE` = `python:3.12-slim`, Docker, linux/amd64 — the targets of the playbooks are AIX servers, the jobs only run the checks.
+
+**FR** — Tout ce que le pipeline installe, versionné ici pour qu'un pipeline n'aille jamais sur internet. Chaque job contrôle ce répertoire contre `SHA256SUMS`, puis installe depuis lui sans réseau ([`install.sh`](install.sh)). Construit pour l'image de base des jobs, `CI_BASE_IMAGE` = `python:3.12-slim`, Docker, linux/amd64 — les cibles des playbooks sont des serveurs AIX, les jobs ne font qu'exécuter les contrôles.
+
+```
+requirements.txt      ansible-core, ansible-lint, yamllint, PyYAML, dulwich, merge3 - pinned
+requirements-git.txt  dulwich, merge3 - the git checks only
+wheels/               those packages and their dependencies, CPython 3.12, Linux x86_64
+collections.txt       the collections and their versions
+collections/          their Galaxy tarballs (community.general's dependency included)
+node.txt              the Node version
+node/                 node-<version>-linux-x64.tar.xz, checked against nodejs.org
+SHA256SUMS            every file above
+install.sh            in the job: full (the checks) or git (the git checks)
+refresh.sh            on a workstation WITH internet: download again, rewrite SHA256SUMS
+```
+
+## Change a version / Changer une version
+
+1. Edit `requirements.txt`, `collections.txt` or `node.txt` (and `requirements-git.txt` for dulwich or merge3).
+2. On a workstation that has internet access: `bash ci/offline/refresh.sh`.
+3. `git status ci/offline`, then commit `wheels/`, `collections/`, `node/`, `SHA256SUMS` and the lists together. A job whose files do not match `SHA256SUMS` stops before installing anything.
+
+1. Modifier `requirements.txt`, `collections.txt` ou `node.txt` (et `requirements-git.txt` pour dulwich ou merge3).
+2. Sur un poste qui a accès à internet : `bash ci/offline/refresh.sh`.
+3. `git status ci/offline`, puis commiter ensemble `wheels/`, `collections/`, `node/`, `SHA256SUMS` et les listes. Un job dont les fichiers ne correspondent pas à `SHA256SUMS` s'arrête avant d'installer quoi que ce soit.
+
+Changing `CI_BASE_IMAGE` to another Python than 3.12 means new wheels: set `--python-version` and `--abi` in `refresh.sh` to match. / Changer `CI_BASE_IMAGE` pour un autre Python que 3.12 impose de nouvelles wheels : aligner `--python-version` et `--abi` dans `refresh.sh`.
+
+## The base image on the runner / L'image de base sur le runner
+
+The jobs ask `pull_policy: if-not-present`: Docker uses the image the runner already has and pulls nothing. The runner must allow that policy — in its `config.toml`, `[runners.docker]` `pull_policy = ["if-not-present"]` (or `allowed_pull_policies` including it). A runner that has never had `python:3.12-slim` needs it once, from a local registry (set `CI_BASE_IMAGE` to it) or loaded from an archive (`docker load -i python-3.12-slim.tar`, the archive made with `docker save` where the image exists).
+
+Les jobs demandent `pull_policy: if-not-present` : Docker utilise l'image que le runner a déjà et ne tire rien. Le runner doit autoriser cette politique — dans son `config.toml`, `[runners.docker]` `pull_policy = ["if-not-present"]` (ou `allowed_pull_policies` qui l'inclut). Un runner qui n'a jamais eu `python:3.12-slim` en a besoin une fois, depuis un registre local (y faire pointer `CI_BASE_IMAGE`) ou chargée depuis une archive (`docker load -i python-3.12-slim.tar`, archive faite par `docker save` là où l'image existe).

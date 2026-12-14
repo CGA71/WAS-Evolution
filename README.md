@@ -395,20 +395,24 @@ more to recover than a refused playbook.
 
 ## 15. CI: validation, build and deploy on the AIX server
 
-No Kubernetes anywhere in the pipeline. [`.gitlab-ci.yml`](.gitlab-ci.yml) has three stages, in the order a WAS installation on a physical AIX server can go wrong, after the one that builds its image:
+**No internet, ever.** A pipeline downloads nothing. Every tool the jobs use is in the repository, under [`ci/offline/`](ci/offline/README.md): the Python packages (ansible-core, ansible-lint, yamllint, PyYAML, dulwich, merge3 and their dependencies, as wheels for Python 3.12 on linux/amd64), the collections the roles call (tarballs), Node for the portal tests. Each job checks them against `ci/offline/SHA256SUMS`, then installs them in its container from there — `pip --no-index`, `ansible-galaxy collection install --offline`, Node unpacked by Python. The only image is the base every job starts from, `CI_BASE_IMAGE` (`python:3.12-slim`, Docker, linux/amd64), taken with `pull_policy: if-not-present` from the runner's cache or a local registry — the runner must allow that policy (`pull_policy = ["if-not-present"]` in its `config.toml`). Refreshing `ci/offline` is a workstation step, [`ci/offline/refresh.sh`](ci/offline/refresh.sh), never a job. The targets are AIX servers (AIX 7.3): nothing tests the Linux container the jobs run in.
+
+[`.gitlab-ci.yml`](.gitlab-ci.yml) has three stages, in the order a WAS installation on a physical AIX server can go wrong:
 
 | Stage | Jobs | What it proves |
 |---|---|---|
-| **image** | `ci-image` *(when needed)* | Builds [`ci/image/Dockerfile`](ci/image/Dockerfile) with kaniko and pushes it to the project's registry as `$CI_IMAGE`: ansible-core, ansible-lint, yamllint, PyYAML, git, ssh and the collections of `collections/requirements.yml`. Runs only when the Dockerfile or `requirements.yml` changes, or with `BUILD_CI_IMAGE=1` |
-| **validation** | `yamllint`, `ansible-lint`, `syntax`, `model-matrix`, `pilot-render`, `stub-unit`, `portal-unit` | The static gates, with no server: the model refuses invalid product × JDK pairs and production without acknowledgement, the whole traditional chain works against a fake cell, the portal logic holds |
+| **validation** | `checks` | Every static check, **one job**, [`ci/check-all.sh`](ci/check-all.sh): `yamllint`, `ansible-lint` (advisory), `syntax` (one line per playbook; a playbook without a line is named), `jvm-batch`, `model-matrix`, `pilot-render`, `stub-unit`, `portal-unit`. Each step runs even when an earlier one failed, its log in `check-logs/`; the job ends with a table of all of them and fails when one did. `bash ci/check-all.sh syntax stub-unit` runs some |
+| | `git:tag` | On a tag: `vX.Y.Z`, the version `galaxy.yml` declares, a commit of the default branch, above every other version |
+| | `git:merge` | The branch merged into its target, computed in memory: blocking in a merge request pipeline, advisory on a branch push (into the default branch). Fails on a conflict, naming the files, and on two histories with no common commit |
+| | `git:retrofit` | On the default branch: it merged into **every other branch**, each computed in memory — up to date, fast-forward, clean, or the job fails naming the branch and its conflicting files. `RETROFIT_SKIP` (a regular expression) leaves branches out |
 | | `aix:mount` | On ServeurAIX, read-only: the **binaries mount point** is a mount point, of the declared type, readable, and carries the Installation Manager archive and a WAS repository |
 | | `aix:preflight` | The forge preflight on ServeurAIX: AIX filesets (`lslpp`), the AIX Toolbox commands on the default `PATH`, free space |
 | **build** | `aix:install` | Installation Manager, its fix pack pass, WAS, WAS's fix pack pass — read from the mount. Then the four **replayed**: every replay must report `changed=0` (`ci/assert-idempotent.sh`) |
 | **deploy** | `aix:cell` *(manual)* | A check run of the profiles, then the deployment manager and the federated node, the cluster, its members, started — and replayed, `changed=0` again. The administrative password must appear in no log |
 
-**No job downloads anything.** Every Python job runs in `$CI_IMAGE` (`$CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG`): no `pip install`, no `apt-get`, no `ansible-galaxy collection install`, and `ansible-lint --offline`. Only `ci-image` reaches pypi.org and galaxy.ansible.com, and only when what the image holds changes; bump `CI_IMAGE_TAG` in the same commit. The project's Container Registry must be enabled (Settings > General > Visibility). To run from another image — an internal registry, AWX's Execution Environment with ansible-lint and yamllint added — set `CI_IMAGE` in the CI/CD variables; behind the TLS-intercepting proxy, `CI_IMAGE_GALAXY_OPTS` (set to `--ignore-certs` in `.gitlab-ci.yml`) goes to ansible-galaxy in the build, and `CI_IMAGE_KANIKO_OPTS` takes `--skip-tls-verify-pull` or `--registry-certificate` should kaniko refuse a certificate.
+The git jobs ([`ci/gitcheck.py`](ci/gitcheck.py)) use dulwich and merge3, pure Python — the base image has no `git`. They read the branches and tags from the GitLab server the checkout came from, with the job's token, compute the merges on the objects and push nothing: the result is a report. One pipeline per push (`workflow:`): a merge request pipeline when the branch has an open merge request, a branch pipeline otherwise, and tag pipelines.
 
-The server jobs reach ServeurAIX over SSH from that image with `inventories/aix`. They are **skipped, not failed**, when `AIX_SSH_PRIVATE_KEY` is absent, so a fork still gets the static gates. Build and deploy run on the default branch only, one pipeline at a time (`resource_group: serveur-aix`): two pipelines installing on one server would contend for Installation Manager's lock.
+The server jobs reach ServeurAIX over SSH with `inventories/aix`, from `AIX_JOB_IMAGE`: the base image plus an ssh client, which `python:3.12-slim` does not have — a local image; without ssh the job stops and says so. They are **skipped, not failed**, when `AIX_SSH_PRIVATE_KEY` is absent, so a fork still gets the static gates. Build and deploy run on the default branch only, one pipeline at a time (`resource_group: serveur-aix`): two pipelines installing on one server would contend for Installation Manager's lock.
 
 CI/CD variables, none of them in the repository:
 
@@ -416,6 +420,8 @@ CI/CD variables, none of them in the repository:
 |---|---|
 | `AIX_SSH_PRIVATE_KEY` | File. The key of the WAS account on ServeurAIX |
 | `AIX_SSH_KNOWN_HOSTS` | ServeurAIX's host key line. Without it the key is taken on first use, and the job says so |
+| `AIX_JOB_IMAGE` | The image of the ServeurAIX jobs: the base image plus an ssh client, local |
+| `RETROFIT_SKIP` | Optional regular expression: the branches `git:retrofit` leaves out (e.g. `^archive/`) |
 | `WAS_ENVIRONMENT` | The environment code ServeurAIX is built as — what the AWX survey asks: a family, alone or with an instance (`DEV01`, `VAL02`…). No default |
 | `WAS_ADMIN_USER`, `WAS_ADMIN_PASSWORD` | The WAS console administrator. Masked; written to a `0600` vars file in a directory made by Python's `tempfile.mkdtemp`, never to a command line |
 
@@ -1558,11 +1564,11 @@ The WAS administrator reaches a playbook through a **credential type** that inje
 
 ### Versions: AWX runs a tag
 
-Git versions the code; the CI says whether a commit is sound; AWX runs one. Pointed at `main`, AWX would run whatever was pushed last, green pipeline or not, and nobody could say which code built which environment. So it runs a tag:
+Git versions the code; the CI says whether a commit is sound; AWX runs one. Pointed at a branch, AWX would run whatever was pushed last, green pipeline or not, and nobody could say which code built which environment. So it runs a tag:
 
-1. Push to `main`; wait for the pipeline to be green.
-2. `bash ci/release.sh 0.2.0` — writes `0.2.0` into `galaxy.yml`, commits it, tags `v0.2.0`, pushes `main` and the tag together. It refuses a dirty tree, a `main` that differs from the remote, an existing tag, a version going down.
-3. The tag pipeline runs the static gates and `release-version`, which refuses a tag that is not `vX.Y.Z`, that disagrees with `galaxy.yml`, or that is not on `main`.
+1. Merge into the default branch (`master` on this GitLab); wait for its pipeline to be green.
+2. `bash ci/release.sh 0.2.0` — writes `0.2.0` into `galaxy.yml`, commits it, tags `v0.2.0`, pushes the default branch and the tag together. It reads the default branch from the remote (`DEFAULT_BRANCH` overrides it) and refuses another branch, a dirty tree, a default branch that differs from the remote, an existing tag, a version going down.
+3. The tag pipeline runs `checks` and `git:tag`, which refuses a tag that is not `vX.Y.Z`, that disagrees with `galaxy.yml`, that is not on the default branch, or that is not above every other version.
 4. `bash ci/awx/promote.sh v0.2.0` — the project "WAS Evolution" now runs `v0.2.0`. If AWX cannot check the tag out, the previous value is put back. A rollback is `promote.sh` with the previous tag.
 
 Protect the `v*` tags in GitLab (Settings > Repository > Protected tags) so only maintainers publish a version.
@@ -1790,7 +1796,7 @@ The job **WAS AIX - IHS: status, stop, start, restart** ([`traditional_ihs_contr
 
 Every instance is handled at once by the same control script as the fix pack's (one implementation of the stop, the kill and the start): `apachectl -k stop`, killed past `ihs_stop_timeout`, then `apachectl -k start`, which must leave a live pid. `restart` is stop then start, and starts nothing when the stop failed. `status` changes nothing, and check mode only reports. Environment `PROD` needs the confirmation question (`model_allow_production=true`) for anything but `status`. Run as `ihs_control_become_as` — root on this site.
 
-The CI jobs `jvm-batch` run both scripts against fakes: discovery and heap reading, the stop, the kill of a process that ignores it, the start, the node agent, the Apache instances.
+The `jvm-batch` step of the CI's `checks` job runs both scripts against fakes: discovery and heap reading, the stop, the kill of a process that ignores it, the start, the node agent, the Apache instances.
 
 ## 27. The WebSphere cacerts: built once, deployed host by host
 
@@ -2188,20 +2194,24 @@ dans un état bien plus coûteux à récupérer qu'un playbook refusé.
 
 ## 15. CI : validation, build et deploy sur le serveur AIX
 
-Aucun Kubernetes dans le pipeline. [`.gitlab-ci.yml`](.gitlab-ci.yml) a trois étapes, dans l'ordre où une installation WAS sur un serveur AIX physique peut échouer, après celle qui construit son image :
+**Jamais d'internet.** Un pipeline ne télécharge rien. Tous les outils des jobs sont dans le dépôt, sous [`ci/offline/`](ci/offline/README.md) : les paquets Python (ansible-core, ansible-lint, yamllint, PyYAML, dulwich, merge3 et leurs dépendances, en wheels pour Python 3.12 sur linux/amd64), les collections appelées par les rôles (archives), Node pour les tests des portails. Chaque job les contrôle contre `ci/offline/SHA256SUMS`, puis les installe dans son conteneur depuis ce répertoire — `pip --no-index`, `ansible-galaxy collection install --offline`, Node décompressé par Python. La seule image est la base de départ de chaque job, `CI_BASE_IMAGE` (`python:3.12-slim`, Docker, linux/amd64), prise avec `pull_policy: if-not-present` dans le cache du runner ou dans un registre local — le runner doit autoriser cette politique (`pull_policy = ["if-not-present"]` dans son `config.toml`). Rafraîchir `ci/offline` est une étape de poste de travail, [`ci/offline/refresh.sh`](ci/offline/refresh.sh), jamais un job. Les cibles sont des serveurs AIX (AIX 7.3) : rien ne teste le conteneur Linux dans lequel tournent les jobs.
+
+[`.gitlab-ci.yml`](.gitlab-ci.yml) a trois étapes, dans l'ordre où une installation WAS sur un serveur AIX physique peut échouer :
 
 | Étape | Jobs | Ce qu'elle prouve |
 |---|---|---|
-| **image** | `ci-image` *(si besoin)* | Construit [`ci/image/Dockerfile`](ci/image/Dockerfile) avec kaniko et la pousse dans le registre du projet sous `$CI_IMAGE` : ansible-core, ansible-lint, yamllint, PyYAML, git, ssh et les collections de `collections/requirements.yml`. Ne tourne que si le Dockerfile ou `requirements.yml` change, ou avec `BUILD_CI_IMAGE=1` |
-| **validation** | `yamllint`, `ansible-lint`, `syntax`, `model-matrix`, `pilot-render`, `stub-unit`, `portal-unit` | Les contrôles statiques, sans serveur : le modèle refuse les couples produit × JDK invalides et la production non acquittée, toute la chaîne traditionnelle fonctionne contre une fausse cellule, la logique du portail tient |
+| **validation** | `checks` | Tous les contrôles statiques, **un seul job**, [`ci/check-all.sh`](ci/check-all.sh) : `yamllint`, `ansible-lint` (indicatif), `syntax` (une ligne par playbook ; un playbook sans ligne est nommé), `jvm-batch`, `model-matrix`, `pilot-render`, `stub-unit`, `portal-unit`. Chaque étape s'exécute même si une précédente a échoué, son log dans `check-logs/` ; le job finit par un tableau de toutes et échoue si l'une a échoué. `bash ci/check-all.sh syntax stub-unit` en lance certaines |
+| | `git:tag` | Sur un tag : `vX.Y.Z`, la version que déclare `galaxy.yml`, un commit de la branche par défaut, au-dessus de toutes les autres versions |
+| | `git:merge` | La branche fusionnée dans sa cible, calculée en mémoire : bloquant dans un pipeline de merge request, indicatif sur un push de branche (vers la branche par défaut). Échoue sur un conflit, en nommant les fichiers, et sur deux historiques sans commit commun |
+| | `git:retrofit` | Sur la branche par défaut : sa fusion dans **chacune des autres branches**, calculée en mémoire — à jour, avance rapide, propre, ou le job échoue en nommant la branche et ses fichiers en conflit. `RETROFIT_SKIP` (expression régulière) écarte des branches |
 | | `aix:mount` | Sur ServeurAIX, en lecture seule : le **point de montage des binaires** est bien un point de montage, du type déclaré, lisible, et porte l'archive d'Installation Manager et un dépôt WAS |
 | | `aix:preflight` | Le preflight de la forge sur ServeurAIX : filesets AIX (`lslpp`), commandes de l'AIX Toolbox dans le `PATH` par défaut, espace libre |
 | **build** | `aix:install` | Installation Manager, sa passe de fix packs, WAS, la passe de fix packs de WAS — lus sur le montage. Puis les quatre **rejoués** : chaque rejeu doit rapporter `changed=0` (`ci/assert-idempotent.sh`) |
 | **deploy** | `aix:cell` *(manuel)* | Un run en check des profils, puis le gestionnaire de déploiement et le nœud fédéré, le cluster, ses membres, démarrés — et rejoués, `changed=0` encore. Le mot de passe d'administration ne doit apparaître dans aucun log |
 
-**Aucun job ne télécharge plus rien.** Chaque job Python tourne dans `$CI_IMAGE` (`$CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG`) : ni `pip install`, ni `apt-get`, ni `ansible-galaxy collection install`, et `ansible-lint --offline`. Seul `ci-image` va sur pypi.org et galaxy.ansible.com, et seulement quand le contenu de l'image change ; incrémenter `CI_IMAGE_TAG` dans le même commit. Le Container Registry du projet doit être activé (Settings > General > Visibility). Pour utiliser une autre image — un registre interne, l'Execution Environment d'AWX complété d'ansible-lint et yamllint — définir `CI_IMAGE` dans les variables CI/CD ; derrière le proxy qui intercepte le TLS, `CI_IMAGE_GALAXY_OPTS` (à `--ignore-certs` dans `.gitlab-ci.yml`) est passé à ansible-galaxy pendant la construction, et `CI_IMAGE_KANIKO_OPTS` accepte `--skip-tls-verify-pull` ou `--registry-certificate` si kaniko refuse un certificat.
+Les jobs git ([`ci/gitcheck.py`](ci/gitcheck.py)) utilisent dulwich et merge3, en pur Python — l'image de base n'a pas `git`. Ils lisent les branches et les tags sur le serveur GitLab d'où vient le checkout, avec le jeton du job, calculent les fusions sur les objets et ne poussent rien : le résultat est un rapport. Un pipeline par push (`workflow:`) : un pipeline de merge request quand la branche en a une ouverte, un pipeline de branche sinon, et les pipelines de tag.
 
-Les jobs serveur joignent ServeurAIX en SSH depuis cette image, avec `inventories/aix`. Ils sont **sautés, pas en échec**, quand `AIX_SSH_PRIVATE_KEY` est absente : un fork garde les contrôles statiques. Build et deploy ne tournent que sur la branche par défaut, un pipeline à la fois (`resource_group: serveur-aix`) : deux pipelines installant sur un même serveur se disputeraient le verrou d'Installation Manager.
+Les jobs serveur joignent ServeurAIX en SSH avec `inventories/aix`, depuis `AIX_JOB_IMAGE` : l'image de base plus un client ssh, que `python:3.12-slim` n'a pas — une image locale ; sans ssh, le job s'arrête et le dit. Ils sont **sautés, pas en échec**, quand `AIX_SSH_PRIVATE_KEY` est absente : un fork garde les contrôles statiques. Build et deploy ne tournent que sur la branche par défaut, un pipeline à la fois (`resource_group: serveur-aix`) : deux pipelines installant sur un même serveur se disputeraient le verrou d'Installation Manager.
 
 Variables CI/CD, aucune dans le dépôt :
 
@@ -2209,6 +2219,8 @@ Variables CI/CD, aucune dans le dépôt :
 |---|---|
 | `AIX_SSH_PRIVATE_KEY` | Fichier. La clé du compte WAS sur ServeurAIX |
 | `AIX_SSH_KNOWN_HOSTS` | La ligne de clé d'hôte de ServeurAIX. Sans elle, la clé est acceptée au premier contact, et le job le signale |
+| `AIX_JOB_IMAGE` | L'image des jobs ServeurAIX : l'image de base plus un client ssh, locale |
+| `RETROFIT_SKIP` | Expression régulière optionnelle : les branches que `git:retrofit` écarte (ex. `^archive/`) |
 | `WAS_ENVIRONMENT` | Le code d'environnement sous lequel ServeurAIX est construit — ce que demande le survey AWX : une famille, seule ou avec une instance (`DEV01`, `VAL02`…). Aucun défaut |
 | `WAS_ADMIN_USER`, `WAS_ADMIN_PASSWORD` | L'administrateur de la console WAS. Masquées ; écrites dans un fichier de variables `0600`, dans un répertoire créé par `tempfile.mkdtemp` de Python, jamais sur une ligne de commande |
 
@@ -3395,11 +3407,11 @@ L'administrateur WAS atteint un playbook par un **type de credential** qui injec
 
 ### Versions : AWX exécute un tag
 
-Git versionne le code ; la CI dit si un commit est sain ; AWX en exécute un. Pointé sur `main`, AWX exécuterait ce qui a été poussé en dernier, pipeline vert ou non, et personne ne pourrait dire quel code a construit quel environnement. Il exécute donc un tag :
+Git versionne le code ; la CI dit si un commit est sain ; AWX en exécute un. Pointé sur une branche, AWX exécuterait ce qui a été poussé en dernier, pipeline vert ou non, et personne ne pourrait dire quel code a construit quel environnement. Il exécute donc un tag :
 
-1. Pousser sur `main` ; attendre que le pipeline soit vert.
-2. `bash ci/release.sh 0.2.0` — écrit `0.2.0` dans `galaxy.yml`, le commite, pose le tag `v0.2.0`, pousse `main` et le tag ensemble. Il refuse un arbre modifié, un `main` différent du distant, un tag existant, une version qui descend.
-3. Le pipeline du tag exécute les contrôles statiques et `release-version`, qui refuse un tag qui n'est pas `vX.Y.Z`, qui ne correspond pas à `galaxy.yml`, ou qui n'est pas sur `main`.
+1. Fusionner dans la branche par défaut (`master` sur ce GitLab) ; attendre que son pipeline soit vert.
+2. `bash ci/release.sh 0.2.0` — écrit `0.2.0` dans `galaxy.yml`, le commite, pose le tag `v0.2.0`, pousse la branche par défaut et le tag ensemble. Il lit la branche par défaut sur le distant (`DEFAULT_BRANCH` la remplace) et refuse une autre branche, un arbre modifié, une branche par défaut différente du distant, un tag existant, une version qui descend.
+3. Le pipeline du tag exécute `checks` et `git:tag`, qui refuse un tag qui n'est pas `vX.Y.Z`, qui ne correspond pas à `galaxy.yml`, qui n'est pas sur la branche par défaut, ou qui n'est pas au-dessus de toutes les autres versions.
 4. `bash ci/awx/promote.sh v0.2.0` — le projet « WAS Evolution » exécute désormais `v0.2.0`. Si AWX ne peut pas récupérer le tag, la valeur précédente est remise. Un retour arrière, c'est `promote.sh` avec le tag précédent.
 
 Protéger les tags `v*` dans GitLab (Settings > Repository > Protected tags) pour que seuls les mainteneurs publient une version.
@@ -3628,7 +3640,7 @@ Le job **WAS AIX - IHS: status, stop, start, restart** ([`traditional_ihs_contro
 
 Toutes les instances sont traitées en même temps par le même script de contrôle que le fix pack (une seule implémentation de l'arrêt, du kill et du démarrage) : `apachectl -k stop`, tué passé `ihs_stop_timeout`, puis `apachectl -k start`, qui doit laisser un pid vivant. `restart` est un arrêt puis un démarrage, et ne démarre rien si l'arrêt a échoué. `status` ne change rien, et le mode check se contente de rapporter. L'environnement `PROD` exige la question de confirmation (`model_allow_production=true`) pour tout sauf `status`. Exécuté en tant que `ihs_control_become_as` — root sur ce site.
 
-Le job CI `jvm-batch` exécute les deux scripts contre des simulacres : découverte et lecture du heap, l'arrêt, le kill d'un processus qui l'ignore, le démarrage, le node agent, les instances Apache.
+L'étape `jvm-batch` du job CI `checks` exécute les deux scripts contre des simulacres : découverte et lecture du heap, l'arrêt, le kill d'un processus qui l'ignore, le démarrage, le node agent, les instances Apache.
 
 ## 27. Le cacerts WebSphere : construit une fois, déployé hôte par hôte
 

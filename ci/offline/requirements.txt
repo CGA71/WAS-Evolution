@@ -1,0 +1,11 @@
+# What the CI jobs install, from ci/offline/wheels only (pip --no-index).
+# Pinned: the wheels in that directory are these versions and their
+# dependencies, for CPython 3.12 on Linux x86_64 (python:3.12-slim).
+# Change a version here, then run ci/offline/refresh.sh on a machine that has
+# internet access, and commit wheels/ and SHA256SUMS with this file.
+ansible-core==2.21.7
+ansible-lint==26.11.1
+yamllint==1.38.0
+PyYAML==6.0.4
+dulwich==1.2.22
+merge3==1.0.0
