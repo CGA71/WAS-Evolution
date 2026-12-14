@@ -524,7 +524,7 @@ For each product of the component, the job reads the version installed — `<hom
 
 The deployment manager, IHS and JVM batch fix pack jobs (section 26) use the environment's response files below instead.
 
-**The come back — undoing a fix pack.** The job **WAS AIX - Fix pack: come back** ([`traditional_fixpack_rollback.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_rollback.yml), form [`fixpack-rollback.json`](ci/awx/surveys/fixpack-rollback.json), declared by [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) brings `was`, `sdk`, `was-sdk`, `ihs`, `plg` or `ihs-plg` back to the level they were at: the same role, `was_fixpack`, with `fixpack_action: rollback`. The form asks the component and the level to come back to, only for the products chosen (the others are left empty); the homes are the inventory's. For each product the job reads the version installed and, when the one asked is **older**, finds its full package name in its repository on the share, renders a response file with a `<rollback>` instead of an `<install>` and runs `imcl input`: Installation Manager restores the files it kept at the update, the repository serving when it kept none. A version newer than the one installed is refused (that is the fix pack), and the fix pack job now refuses an older one, naming the come back. Like the fix pack, it stops nothing and refuses while a java or httpd of a home to roll back runs: stop the JVMs, the node agent, the deployment manager or IHS first, start them after. Afterwards the versions are read again and must be the ones asked. Installation Manager itself is never rolled back: a newer Installation Manager runs the older packages. **The account:** like the fix pack, every task runs through `sudo su - was`, never root (imcl as root reads another registry). The job's first task prints the account it runs as and stops the job, before any imcl, when it is not the WAS account: an `ansible_become_user` or `wasevo_become_as` set in the AWX inventory, the template or the launch is then named as the cause. A job that fails on `ssh root@<host>: Permission denied` is another matter: it connected as root because its template has no Machine credential, the execution environment's account being used instead. `apply-fixpack.sh` now reads each template's credentials back after attaching them, prints them, and stops with AWX's reason when the Machine credential is missing.
+**The come back — undoing a fix pack.** The job **WAS AIX - Fix pack: come back** ([`traditional_fixpack_rollback.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_rollback.yml), form [`fixpack-rollback.json`](ci/awx/surveys/fixpack-rollback.json), declared by [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) brings `was`, `sdk`, `was-sdk`, `ihs`, `plg` or `ihs-plg` back to the level they were at: the same role, `was_fixpack`, with `fixpack_action: rollback`. The form asks the component and the level to come back to, only for the products chosen (the others are left empty); the homes are the inventory's. For each product the job reads the version installed and, when the one asked is **older**, finds its full package name in its repository on the share, renders a response file with a `<rollback>` instead of an `<install>` and runs `imcl input`: Installation Manager restores the files it kept at the update, the repository serving when it kept none. A version newer than the one installed is refused (that is the fix pack), and the fix pack job now refuses an older one, naming the come back. Like the fix pack, it stops nothing and refuses while a java or httpd of a home to roll back runs: stop the JVMs, the node agent, the deployment manager or IHS first, start them after. Afterwards the versions are read again and must be the ones asked. Installation Manager itself is never rolled back: a newer Installation Manager runs the older packages. **The account:** like the fix pack, every task runs through `sudo su - was`, never root (imcl as root reads another registry). The job's first task prints the account it runs as and stops the job, before any imcl, when it is not the WAS account: an `ansible_become_user` or `wasevo_become_as` set in the AWX inventory, the template or the launch is then named as the cause. A job that fails on `ssh root@<host>: Permission denied` is another matter: it connected as root because it was launched without a Machine credential, the execution environment's account being used instead. The `apply-*.sh` scripts attach no credential: every template asks for them at launch, and the Machine credential must be chosen there.
 
 ```sh
 ansible-playbook $E $COL/traditional_fixpack_rollback.yml -e fixpack_component=was-sdk     -e fixpack_was_version=9.0.5.27 -e fixpack_sdk_version=8.0.8.60
@@ -933,7 +933,7 @@ playbook imports its roles' playbooks in order.
 | 2 | Persistence and data - JPA, JDBC | JDBC, JPA | `family_2_persistence.yml` | - |
 | 3 | Enterprise components - EJB, CDI, JTA/JTS | transactions and peer recovery, EJB container and timers, CDI | `family_3_enterprise.yml` | - |
 | 4 | Messaging and integration - JMS | SIBus, JMS on the bus and on IBM MQ | `family_4_messaging.yml` | - |
-| 5 | Proprietary and extended APIs | SSL and signers, security and the user registry (all four types), J2C aliases, shared libraries, dynamic cache, logging and HPEL | `family_5_extended.yml` | - |
+| 5 | Proprietary and extended APIs | SSL and signers, security and the user registry (all four types), J2C aliases, shared libraries, dynamic cache, log management | `family_5_extended.yml` | - |
 | 6 | JMX and management - PMI, MBeans | PMI | `family_6_management.yml` | - |
 | 7 | MicroProfile | - | - | phase 2, the Liberty back-end |
 
@@ -967,7 +967,7 @@ names another scope when it needs one.
 | 18 | `traditional_security.yml` | global security and the user registry | 5 |
 | 19 | `traditional_policy_sets.yml` | web services policy sets | 1 |
 | 20 | `traditional_dynamic_cache.yml` | dynamic cache and servlet caching | 5 |
-| 21 | `traditional_logging.yml` | logging, trace and HPEL | 5 |
+| 21 | `traditional_log_management.yml` | logs of servers and node agents by scope, rotation, HPEL, dump directories | 5 |
 | 22 | `traditional_pmi.yml` | PMI | 6 |
 
 ### J2C authentication aliases
@@ -1407,15 +1407,14 @@ profile or a certificate procedure this role does not stand in for.
 When the cell's `dynamicallyUpdateSSLConfig` is off, the module lists the
 cell to restart.
 
-### Dynamic cache, logging and HPEL, PMI
+### Dynamic cache, PMI
 
-Three more intents on `was_server_settings`, applied to every server of the
+Two more intents on `was_server_settings`, applied to every server of the
 target read from the cell, with the servers to restart listed - the same
 mechanism as the transactions, see the section above.
 
 ```yaml
 dynamic_cache: { enabled: true, cache_size: 3000, disk_offload: true, disk_offload_root: /var/was/dynacache }
-logging:       { mode: hpel, trace_spec: "*=info", repository_root: /var/was/logs, log_max_size: 500, log_max_age: 72h }
 pmi:           { enabled: true, statistic_set: extended }
 ```
 
@@ -1423,15 +1422,70 @@ pmi:           { enabled: true, statistic_set: extended }
 |---|---|
 | members sharing one disk offload directory | each overwrites the others' cache files - the role appends `<node>/<server>` to the root |
 | a disk offload setting without `disk_offload: true` | keeps it, never uses it |
-| a setting of the other logging mode | keeps it, never uses it |
-| a trace specification that is not `<component>=<level>` | starts the server with it |
 | PMI `custom` | needs a counter-by-counter specification this role does not carry |
 
-`hpel` turns the HPEL service on and basic logging off in one change, as
-IBM's procedure does; `*=all`, `*=finest`, `*=finer` and `*=fine` are
-accepted with a warning. The HPEL trace specification attribute
-(`startupTraceSpec`) is taken from `server.xml`; the handler checks it, like
-every name, against `AdminConfig.attributes` before writing.
+### Log management: by cluster, server or node agent
+
+Role [`log_management`](ansible_collections/wasevo/websphere/roles/traditional/log_management/defaults/main.yml),
+which replaces the former `logging` role. Every log setting of the application
+servers **and the node agents**, one configuration per **scope**, on a site
+baseline - declared in [`46_log_management.yml`](inventories/aix/group_vars/all/46_log_management.yml):
+
+```yaml
+log_management_defaults:            # under every configuration, key by key
+  mode: basic
+  system_out: { rollover: size, max_size_mb: 50, backups: 10 }
+  dumps:      { directory: "/was_commun/applogs/{server}/dumps" }
+log_management:
+  - { name: cluster, scope: { cluster: ClusterEXT01 } }
+  - { name: one JVM, scope: { node: WasNode01, server: srv01 },
+      system_out: { rollover: time, start_hour: 24, period_hours: 24, backups: 14 } }
+  - { name: node agents, scope: { nodeagent: "*" } }      # or { nodeagent: WasNode01 }
+```
+
+What it sets, all of it on `was_server_settings`: the mode (basic or HPEL, both
+flags in one change, as IBM's procedure); the trace - its specification, its
+output (file or memory buffer), its format, `trace.log` and its rotation;
+`SystemOut.log` and `SystemErr.log` - file, rotation by size, time or both,
+first hour and period, backups kept, format, what applications print; the
+message filter; `activity.log`; `native_stdout.log` and `native_stderr.log`;
+in HPEL, the log, trace and text log repositories - directory, purge by size
+and by age, out of space action, buffering, daily file switch, storage of the
+trace, format of the text log; and **where the JVM writes its javacores, heap
+dumps and system dumps** (`IBM_JAVACOREDIR`, `IBM_HEAPDUMPDIR`,
+`IBM_COREDIR` in the process environment), the directories created on each
+node. `{node}` and `{server}` are replaced per server.
+
+**The most precise scope wins, whole.** A server with a configuration of its
+own is excluded from its cluster's, a node agent with one from `"*"`: two
+configurations never write the same server, and a replay changes nothing.
+The handler takes a node agent target (`nodeagent: <node> | "*"`), and refuses
+on it what only an application server carries (transactions, EJB...).
+
+| Mistake | What WAS does with it |
+|---|---|
+| a section of the other mode (`system_out` in HPEL, `hpel` in basic) | keeps it, never uses it - refused; inherited from the defaults, dropped |
+| a rotation setting the rollover type does not use (`max_size_mb` with `rollover: time`) | same |
+| a file every member of a cluster would share | each JVM writes over the others - put `{server}` or `${SERVER_LOG_ROOT}` in it (`{node}` for every node agent) |
+| a trace specification that is not `<component>=<level>` | starts the server with it |
+| two configurations of one scope | refused |
+
+`*=all`, `*=finest`, `*=finer` and `*=fine` are accepted with a warning. Every
+attribute name is checked against `AdminConfig.attributes` before writing.
+The settings apply at the next start of each server: the run lists them and
+restarts none. Every play becomes `was` (`become: true`).
+
+**The purge**, [`traditional_log_cleanup.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_log_cleanup.yml),
+its own AWX job (*WAS AIX - Log cleanup: javacores and dumps*, outside the
+build workflow, to schedule - the schedule's extra variables carry
+`was_environment`). On every host of the cell, one at a time, as `was`: the
+`javacore.*.txt`, `heapdump.*.phd`, `core.*.dmp`, `Snap.*.trc`,
+`jitdump.*.dmp` older than `log_cleanup.older_than_days` (30), at the **top**
+of the profile only - below are the configuration and the applications - and
+anywhere under the log root and `log_cleanup.paths`. In check mode it lists
+and removes nothing. Refused: no age, a pattern matching every file, a
+directory that is not absolute or less than two levels deep. The
+configuration job never removes a file.
 
 ### Web services policy sets
 
@@ -1488,7 +1542,7 @@ bash ci/awx/apply-templates.sh            # the configuration templates 9-23, ap
 | 4. Fix packs: WAS | `lab_apply_fixpacks.yml` | the same playbook and form: the component, its version, its home |
 | 5. Profiles | `lab_create_profiles.yml` | deployment manager, then the federated node |
 | 6. Cluster · 7. Cluster members · 8. Start | | `config_dmgr_hosts: dmgr` |
-| 9 – 24 | J2C, JDBC, shared libraries, SIBus, JMS, transactions, EJB, CDI, JPA, SSL, security, policy sets, dynamic cache, logging, PMI, log root (`traditional_log_root.yml`) | by `apply-templates.sh` |
+| 9 – 24 | J2C, JDBC, shared libraries, SIBus, JMS, transactions, EJB, CDI, JPA, SSL, security, policy sets, dynamic cache, log management, PMI, log root (`traditional_log_root.yml`); and, outside the workflow, the log cleanup (`traditional_log_cleanup.yml`) | by `apply-templates.sh` |
 
 Outside the chain, on the same inventory: **WAS AIX - Binaries share: unmount** (`binaries_unmount.yml`, role `binaries_unshare`), launched alone — a node of it would take the media away from every node after it.
 
@@ -1728,6 +1782,14 @@ The role [`jvm_batch`](ansible_collections/wasevo/websphere/roles/traditional/jv
 
 An IHS profile is an Apache instance. The instances of a server are its IHSPLG entries in `config/<env>.yml` — the list the response file is rendered from, so what is stopped is exactly what is updated. Each is stopped with `apachectl -k stop`, killed past `ihs_stop_timeout` (its workers, then the parent), and started with `apachectl -k start`. As **root** on this site (`ihs_control_become_as: root`, [`group_vars/was_servers.yml`](inventories/aix/group_vars/was_servers.yml)): the Apache parent process runs as root and its workers as `was`, so only root can signal it.
 
+### IHS alone: status, stop, start, restart
+
+The job **WAS AIX - IHS: status, stop, start, restart** ([`traditional_ihs_control.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_ihs_control.yml), role [`ihs`](ansible_collections/wasevo/websphere/roles/traditional/ihs/defaults/main.yml), form [`ihs-control.json`](ci/awx/surveys/ihs-control.json), declared by [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) acts on the Apache instances with no fix pack. The form asks **Action** (`ihs_action`: `status`, `stop`, `start`, `restart`), **IHS instances** (`ihs_instances`), **Environment** and the production confirmation.
+
+**The instances come from the form, not from `config/<env>.yml`**: a server the environment's file does not declare (`config/test.yml` is still empty) can be stopped and started all the same. `ihs_instances` is a list of directories separated by commas — one `bin/apachectl` under each, `/usr/IBM/IHS9` or `/usr/IBM/IHS9/SITEA,/usr/IBM/IHS9/SITEB`. Left empty, the role reads the IHS home of the fix pack form (`fixpack_ihs_home`), then the inventory's `ihs_home`. A directory without `bin/apachectl` is refused by name before anything is touched.
+
+Every instance is handled at once by the same control script as the fix pack's (one implementation of the stop, the kill and the start): `apachectl -k stop`, killed past `ihs_stop_timeout`, then `apachectl -k start`, which must leave a live pid. `restart` is stop then start, and starts nothing when the stop failed. `status` changes nothing, and check mode only reports. Environment `PROD` needs the confirmation question (`model_allow_production=true`) for anything but `status`. Run as `ihs_control_become_as` — root on this site.
+
 The CI jobs `jvm-batch` run both scripts against fakes: discovery and heap reading, the stop, the kill of a process that ignores it, the start, the node agent, the Apache instances.
 
 ## 27. The WebSphere cacerts: built once, deployed host by host
@@ -1739,7 +1801,7 @@ The JDK truststore of WebSphere (`cacerts`) gets the site's trusted certificates
 | `build` | the group's primary host (`was_primary_host`), once | base = the active cacerts when this WAS level's historical backup exists, else the JDK's vanilla one; the certificates imported with IBM `keytool` (an alias already present is left alone), the whole store checked, then fetched into the execution environment with its SHA-256 |
 | `deploy` | every host of the group, **`serial: 1`** | same checksum: `ALREADY_COMPLIANT`, nothing touched. Otherwise: historical backup `cacerts-pre-was-<WAS version>` (made once), a per-job rollback copy, install, checksum and `keytool`. A failure after the copy restores the rollback copy, checks it and stops the job: the hosts after it are left as they were |
 
-**AWX** — job *WAS AIX - cacerts: update* ([`traditional_cacerts_update.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_cacerts_update.yml)), form ([`cacerts-update.json`](ci/awx/surveys/cacerts-update.json)): **Inventory group** (`target_env_group`), a list of the groups of `inventories/cacerts/hosts.yml` that the script reads, so a group that does not exist cannot be answered; **Deployment targets** (`deployment_targets`), hosts of that group separated by commas, empty for all of them (a list in the launch variables works as before). An AWX *Limit* must keep the primary host. [`ci/awx/apply-cacerts.sh`](ci/awx/apply-cacerts.sh) declares the inventory *WAS AIX cacerts* and the template, with the Machine credential and the Vault credential that opens `cacerts_storepass`.
+**AWX** — job *WAS AIX - cacerts: update* ([`traditional_cacerts_update.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_cacerts_update.yml)), form ([`cacerts-update.json`](ci/awx/surveys/cacerts-update.json)): **Inventory group** (`target_env_group`), a list of the groups of `inventories/cacerts/hosts.yml` that the script reads, so a group that does not exist cannot be answered; **Deployment targets** (`deployment_targets`), hosts of that group separated by commas, empty for all of them (a list in the launch variables works as before). An AWX *Limit* must keep the primary host. [`ci/awx/apply-cacerts.sh`](ci/awx/apply-cacerts.sh) declares the inventory *WAS AIX cacerts* and the template. Like every template, it asks its credentials at launch: the Machine credential of the account that reaches those hosts, and the Vault credential that opens `cacerts_storepass`.
 
 Two optional links, each one variable when the scripts run:
 
@@ -2255,7 +2317,7 @@ Pour chaque produit du composant, le job lit la version installée — `<home>/b
 
 Les jobs de fix pack du gestionnaire de déploiement, d'IHS et par lot de JVM (section 26) utilisent à la place les fichiers réponse par environnement ci-dessous.
 
-**Le retour arrière (come back) — défaire un fix pack.** Le job **WAS AIX - Fix pack: come back** ([`traditional_fixpack_rollback.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_rollback.yml), formulaire [`fixpack-rollback.json`](ci/awx/surveys/fixpack-rollback.json), déclaré par [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) ramène `was`, `sdk`, `was-sdk`, `ihs`, `plg` ou `ihs-plg` au niveau où ils étaient : le même rôle, `was_fixpack`, avec `fixpack_action: rollback`. Le formulaire demande le composant et le niveau à retrouver, seulement pour les produits choisis (les autres restent vides) ; les homes sont ceux de l'inventaire. Pour chaque produit, le job lit la version installée et, quand celle demandée est **plus ancienne**, trouve le nom complet de son package dans son dépôt sur le partage, génère un fichier réponse avec un `<rollback>` au lieu d'un `<install>` et lance `imcl input` : Installation Manager restaure les fichiers qu'il a gardés lors de la mise à jour, le dépôt servant s'il n'en a gardé aucun. Une version plus récente que celle installée est refusée (c'est le fix pack), et le job de fix pack refuse désormais une version plus ancienne en renvoyant vers le come back. Comme le fix pack, il n'arrête rien et refuse tant qu'un java ou un httpd d'un home à ramener tourne : arrêter d'abord les JVM, le node agent, le gestionnaire de déploiement ou IHS, les redémarrer ensuite. Les versions sont relues à la fin et doivent être celles demandées. Installation Manager lui-même n'est jamais ramené en arrière : un Installation Manager plus récent fait tourner les packages plus anciens. **Le compte :** comme le fix pack, chaque tâche passe par `sudo su - was`, jamais root (imcl lancé en root lit un autre registre). La première tâche du job affiche le compte utilisé et arrête le job, avant tout imcl, si ce n'est pas le compte WAS : un `ansible_become_user` ou un `wasevo_become_as` posé dans l'inventaire AWX, le template ou le lancement est alors désigné comme cause. Un job qui échoue sur `ssh root@<hôte>: Permission denied` est un autre problème : il s'est connecté en root parce que son template n'a pas de credential Machine, et c'est alors le compte de l'environnement d'exécution qui est utilisé. `apply-fixpack.sh` relit désormais les credentials de chaque template après les avoir attachées, les affiche, et s'arrête avec la raison donnée par AWX quand la credential Machine manque.
+**Le retour arrière (come back) — défaire un fix pack.** Le job **WAS AIX - Fix pack: come back** ([`traditional_fixpack_rollback.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_rollback.yml), formulaire [`fixpack-rollback.json`](ci/awx/surveys/fixpack-rollback.json), déclaré par [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) ramène `was`, `sdk`, `was-sdk`, `ihs`, `plg` ou `ihs-plg` au niveau où ils étaient : le même rôle, `was_fixpack`, avec `fixpack_action: rollback`. Le formulaire demande le composant et le niveau à retrouver, seulement pour les produits choisis (les autres restent vides) ; les homes sont ceux de l'inventaire. Pour chaque produit, le job lit la version installée et, quand celle demandée est **plus ancienne**, trouve le nom complet de son package dans son dépôt sur le partage, génère un fichier réponse avec un `<rollback>` au lieu d'un `<install>` et lance `imcl input` : Installation Manager restaure les fichiers qu'il a gardés lors de la mise à jour, le dépôt servant s'il n'en a gardé aucun. Une version plus récente que celle installée est refusée (c'est le fix pack), et le job de fix pack refuse désormais une version plus ancienne en renvoyant vers le come back. Comme le fix pack, il n'arrête rien et refuse tant qu'un java ou un httpd d'un home à ramener tourne : arrêter d'abord les JVM, le node agent, le gestionnaire de déploiement ou IHS, les redémarrer ensuite. Les versions sont relues à la fin et doivent être celles demandées. Installation Manager lui-même n'est jamais ramené en arrière : un Installation Manager plus récent fait tourner les packages plus anciens. **Le compte :** comme le fix pack, chaque tâche passe par `sudo su - was`, jamais root (imcl lancé en root lit un autre registre). La première tâche du job affiche le compte utilisé et arrête le job, avant tout imcl, si ce n'est pas le compte WAS : un `ansible_become_user` ou un `wasevo_become_as` posé dans l'inventaire AWX, le template ou le lancement est alors désigné comme cause. Un job qui échoue sur `ssh root@<hôte>: Permission denied` est un autre problème : il s'est connecté en root parce qu'il a été lancé sans credential Machine, et c'est alors le compte de l'environnement d'exécution qui est utilisé. Les scripts `apply-*.sh` n'attachent aucune credential : chaque template les demande au lancement, et la credential Machine doit y être choisie.
 
 ```sh
 ansible-playbook $E $COL/traditional_fixpack_rollback.yml -e fixpack_component=was-sdk     -e fixpack_was_version=9.0.5.27 -e fixpack_sdk_version=8.0.8.60
@@ -2677,7 +2739,7 @@ et le playbook d'une famille importe ceux de ses rôles dans l'ordre.
 | 2 | Persistance et données - JPA, JDBC | JDBC, JPA | `family_2_persistence.yml` | - |
 | 3 | Composants d'entreprise - EJB, CDI, JTA/JTS | transactions et reprise par un pair, conteneur EJB et minuteurs, CDI | `family_3_enterprise.yml` | - |
 | 4 | Messagerie et intégration - JMS | SIBus, JMS sur le bus et sur IBM MQ | `family_4_messaging.yml` | - |
-| 5 | API propriétaires et étendues | SSL et signataires, sécurité et registre d'utilisateurs (les quatre types), alias J2C, bibliothèques partagées, cache dynamique, logging et HPEL | `family_5_extended.yml` | - |
+| 5 | API propriétaires et étendues | SSL et signataires, sécurité et registre d'utilisateurs (les quatre types), alias J2C, bibliothèques partagées, cache dynamique, gestion des logs | `family_5_extended.yml` | - |
 | 6 | JMX et administration - PMI, MBeans | PMI | `family_6_management.yml` | - |
 | 7 | MicroProfile | - | - | phase 2, le back-end Liberty |
 
@@ -2713,7 +2775,7 @@ elle en a besoin.
 | 18 | `traditional_security.yml` | sécurité globale et registre d'utilisateurs | 5 |
 | 19 | `traditional_policy_sets.yml` | policy sets des services web | 1 |
 | 20 | `traditional_dynamic_cache.yml` | cache dynamique et cache de servlets | 5 |
-| 21 | `traditional_logging.yml` | logging, trace et HPEL | 5 |
+| 21 | `traditional_log_management.yml` | logs des serveurs et nodeagents par scope, rotation, HPEL, répertoires de dumps | 5 |
 | 22 | `traditional_pmi.yml` | PMI | 6 |
 
 ### Alias d'authentification J2C
@@ -3178,15 +3240,14 @@ pas.
 Quand `dynamicallyUpdateSSLConfig` est coupé dans la cellule, le module liste
 la cellule à redémarrer.
 
-### Cache dynamique, logging et HPEL, PMI
+### Cache dynamique, PMI
 
-Trois intentions de plus sur `was_server_settings`, appliquées à chaque
+Deux intentions de plus sur `was_server_settings`, appliquées à chaque
 serveur de la cible lue dans la cellule, avec les serveurs à redémarrer
 listés - le même mécanisme que les transactions, voir la section précédente.
 
 ```yaml
 dynamic_cache: { enabled: true, cache_size: 3000, disk_offload: true, disk_offload_root: /var/was/dynacache }
-logging:       { mode: hpel, trace_spec: "*=info", repository_root: /var/was/logs, log_max_size: 500, log_max_age: 72h }
 pmi:           { enabled: true, statistic_set: extended }
 ```
 
@@ -3194,15 +3255,73 @@ pmi:           { enabled: true, statistic_set: extended }
 |---|---|
 | des membres partageant un répertoire de déchargement disque | chacun écrase les fichiers de cache des autres - le rôle ajoute `<nœud>/<serveur>` à la racine |
 | un réglage de déchargement disque sans `disk_offload: true` | le garde, ne s'en sert jamais |
-| un réglage de l'autre mode de logging | le garde, ne s'en sert jamais |
-| une spécification de trace qui n'est pas `<composant>=<niveau>` | démarre le serveur avec |
 | PMI `custom` | demande une spécification compteur par compteur que ce rôle ne porte pas |
 
-`hpel` allume le service HPEL et éteint le logging basique en un seul
-changement, comme la procédure IBM ; `*=all`, `*=finest`, `*=finer` et
-`*=fine` sont acceptés avec un avertissement. L'attribut de spécification de
-trace HPEL (`startupTraceSpec`) est pris dans `server.xml` ; le handler le
-vérifie, comme chaque nom, auprès d'`AdminConfig.attributes` avant d'écrire.
+### Gestion des logs : par cluster, serveur ou nodeagent
+
+Rôle [`log_management`](ansible_collections/wasevo/websphere/roles/traditional/log_management/defaults/main.yml),
+qui remplace l'ancien rôle `logging`. Tous les réglages de logs des serveurs
+d'applications **et des nodeagents**, une configuration par **scope**, sur un
+socle commun au site - déclarés dans [`46_log_management.yml`](inventories/aix/group_vars/all/46_log_management.yml) :
+
+```yaml
+log_management_defaults:            # sous chaque configuration, clé par clé
+  mode: basic
+  system_out: { rollover: size, max_size_mb: 50, backups: 10 }
+  dumps:      { directory: "/was_commun/applogs/{server}/dumps" }
+log_management:
+  - { name: cluster, scope: { cluster: ClusterEXT01 } }
+  - { name: une JVM, scope: { node: WasNode01, server: srv01 },
+      system_out: { rollover: time, start_hour: 24, period_hours: 24, backups: 14 } }
+  - { name: nodeagents, scope: { nodeagent: "*" } }       # ou { nodeagent: WasNode01 }
+```
+
+Ce qu'il règle, entièrement par `was_server_settings` : le mode (basique ou
+HPEL, les deux drapeaux en un seul changement, comme la procédure IBM) ; la
+trace - sa spécification, sa sortie (fichier ou tampon mémoire), son format,
+`trace.log` et sa rotation ; `SystemOut.log` et `SystemErr.log` - fichier,
+rotation par taille, par heure ou les deux, heure de départ et période,
+fichiers conservés, format, ce que les applications impriment ; le filtre de
+messages ; `activity.log` ; `native_stdout.log` et `native_stderr.log` ; en
+HPEL, les dépôts log, trace et text log - répertoire, purge par taille et par
+âge, action sur disque plein, tampon, bascule quotidienne de fichier, stockage
+de la trace, format du text log ; et **où la JVM écrit ses javacores, heap
+dumps et system dumps** (`IBM_JAVACOREDIR`, `IBM_HEAPDUMPDIR`, `IBM_COREDIR`
+dans l'environnement du process), répertoires créés sur chaque nœud. `{node}`
+et `{server}` sont remplacés serveur par serveur.
+
+**Le scope le plus précis gagne, entier.** Un serveur qui a sa propre
+configuration est exclu de celle de son cluster, un nodeagent qui a la sienne
+l'est de `"*"` : deux configurations n'écrivent jamais le même serveur, et un
+rejeu ne change rien. Le handler accepte une cible nodeagent
+(`nodeagent: <nœud> | "*"`) et y refuse ce que seul un serveur d'applications
+porte (transactions, EJB...).
+
+| Erreur | Ce qu'en fait WAS |
+|---|---|
+| une section de l'autre mode (`system_out` en HPEL, `hpel` en basique) | la garde, ne s'en sert jamais - refusé ; héritée des valeurs par défaut, écartée |
+| un réglage de rotation que le type de rotation n'utilise pas (`max_size_mb` avec `rollover: time`) | idem |
+| un fichier que tous les membres d'un cluster partageraient | chaque JVM écrit par-dessus les autres - y mettre `{server}` ou `${SERVER_LOG_ROOT}` (`{node}` pour tous les nodeagents) |
+| une spécification de trace qui n'est pas `<composant>=<niveau>` | démarre le serveur avec |
+| deux configurations d'un même scope | refusé |
+
+`*=all`, `*=finest`, `*=finer` et `*=fine` sont acceptés avec un
+avertissement. Chaque nom d'attribut est vérifié auprès
+d'`AdminConfig.attributes` avant d'écrire. Les réglages s'appliquent au
+prochain démarrage de chaque serveur : le run les liste et n'en redémarre
+aucun. Chaque play bascule en `was` (`become: true`).
+
+**La purge**, [`traditional_log_cleanup.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_log_cleanup.yml),
+son propre job AWX (*WAS AIX - Log cleanup: javacores and dumps*, hors du
+workflow de construction, à planifier - les variables de la planification
+portent `was_environment`). Sur chaque hôte de la cellule, un à la fois, en
+`was` : les `javacore.*.txt`, `heapdump.*.phd`, `core.*.dmp`, `Snap.*.trc`,
+`jitdump.*.dmp` plus vieux que `log_cleanup.older_than_days` (30), au
+**premier niveau** du profil seulement - en dessous sont la configuration et
+les applications - et partout sous la racine des logs et `log_cleanup.paths`.
+En mode check, il liste et ne supprime rien. Refusé : pas d'âge, un motif qui
+prend tous les fichiers, un répertoire non absolu ou à moins de deux niveaux.
+Le job de configuration ne supprime jamais de fichier.
 
 ### Policy sets des services web
 
@@ -3260,7 +3379,7 @@ bash ci/awx/apply-templates.sh            # les templates de configuration 9-23,
 | 4. Fix packs : WAS | `lab_apply_fixpacks.yml` | le même playbook et formulaire : le composant, sa version, son home |
 | 5. Profils | `lab_create_profiles.yml` | gestionnaire de déploiement, puis nœud fédéré |
 | 6. Cluster · 7. Membres · 8. Démarrage | | `config_dmgr_hosts: dmgr` |
-| 9 – 24 | J2C, JDBC, bibliothèques partagées, SIBus, JMS, transactions, EJB, CDI, JPA, SSL, sécurité, policy sets, cache dynamique, logging, PMI, racine des logs (`traditional_log_root.yml`) | par `apply-templates.sh` |
+| 9 – 24 | J2C, JDBC, bibliothèques partagées, SIBus, JMS, transactions, EJB, CDI, JPA, SSL, sécurité, policy sets, cache dynamique, gestion des logs, PMI, racine des logs (`traditional_log_root.yml`) ; et, hors workflow, la purge des logs (`traditional_log_cleanup.yml`) | par `apply-templates.sh` |
 
 Hors de la chaîne, sur le même inventaire : **WAS AIX - Binaries share: unmount** (`binaries_unmount.yml`, rôle `binaries_unshare`), lancé seul — en nœud, il retirerait les médias à tous les nœuds suivants.
 
@@ -3501,6 +3620,14 @@ Le rôle [`jvm_batch`](ansible_collections/wasevo/websphere/roles/traditional/jv
 
 Un profil IHS est une instance Apache. Les instances d'un serveur sont ses entrées IHSPLG dans `config/<env>.yml` — la liste d'où le fichier réponse est rendu : ce qui est arrêté est exactement ce qui est mis à jour. Chacune est arrêtée par `apachectl -k stop`, tuée au-delà de `ihs_stop_timeout` (ses workers, puis le parent), et démarrée par `apachectl -k start`. En **root** sur ce site (`ihs_control_become_as: root`, [`group_vars/was_servers.yml`](inventories/aix/group_vars/was_servers.yml)) : le processus Apache parent tourne en root et ses workers en `was`, seul root peut donc le signaler.
 
+### IHS seul : statut, arrêt, démarrage, relance
+
+Le job **WAS AIX - IHS: status, stop, start, restart** ([`traditional_ihs_control.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_ihs_control.yml), rôle [`ihs`](ansible_collections/wasevo/websphere/roles/traditional/ihs/defaults/main.yml), formulaire [`ihs-control.json`](ci/awx/surveys/ihs-control.json), déclaré par [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) agit sur les instances Apache sans fix pack. Le formulaire demande **Action** (`ihs_action` : `status`, `stop`, `start`, `restart`), **IHS instances** (`ihs_instances`), **Environment** et la confirmation de production.
+
+**Les instances viennent du formulaire, pas de `config/<env>.yml`** : un serveur que le fichier de l'environnement ne déclare pas (`config/test.yml` est encore vide) peut être arrêté et démarré quand même. `ihs_instances` est une liste de répertoires séparés par des virgules — un `bin/apachectl` sous chacun, `/usr/IBM/IHS9` ou `/usr/IBM/IHS9/SITEA,/usr/IBM/IHS9/SITEB`. Laissé vide, le rôle lit l'IHS home du formulaire de fix pack (`fixpack_ihs_home`), puis `ihs_home` de l'inventaire. Un répertoire sans `bin/apachectl` est refusé par son nom avant tout changement.
+
+Toutes les instances sont traitées en même temps par le même script de contrôle que le fix pack (une seule implémentation de l'arrêt, du kill et du démarrage) : `apachectl -k stop`, tué passé `ihs_stop_timeout`, puis `apachectl -k start`, qui doit laisser un pid vivant. `restart` est un arrêt puis un démarrage, et ne démarre rien si l'arrêt a échoué. `status` ne change rien, et le mode check se contente de rapporter. L'environnement `PROD` exige la question de confirmation (`model_allow_production=true`) pour tout sauf `status`. Exécuté en tant que `ihs_control_become_as` — root sur ce site.
+
 Le job CI `jvm-batch` exécute les deux scripts contre des simulacres : découverte et lecture du heap, l'arrêt, le kill d'un processus qui l'ignore, le démarrage, le node agent, les instances Apache.
 
 ## 27. Le cacerts WebSphere : construit une fois, déployé hôte par hôte
@@ -3512,7 +3639,7 @@ Le magasin de confiance du JDK de WebSphere (`cacerts`) doit retrouver les certi
 | `build` | l'hôte primaire du groupe (`was_primary_host`), une fois | base = le cacerts actif si le backup historique de ce niveau WAS existe, sinon celui du JDK ; certificats importés avec le `keytool` IBM (un alias déjà présent est laissé), magasin contrôlé, puis rapatrié dans l'environnement d'exécution avec son SHA-256 |
 | `deploy` | chaque hôte du groupe, **`serial: 1`** | même empreinte : `ALREADY_COMPLIANT`, rien n'est touché. Sinon : backup historique `cacerts-pre-was-<version WAS>` (créé une fois), copie de rollback propre au job, installation, empreinte et `keytool`. Un échec après la copie restaure la copie de rollback, la contrôle et arrête le job : les hôtes suivants restent tels quels |
 
-**AWX** — job *WAS AIX - cacerts: update* ([`traditional_cacerts_update.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_cacerts_update.yml)), formulaire ([`cacerts-update.json`](ci/awx/surveys/cacerts-update.json)) : **Inventory group** (`target_env_group`), une liste des groupes de `inventories/cacerts/hosts.yml` lue par le script, si bien qu'un groupe inexistant ne peut pas être répondu ; **Deployment targets** (`deployment_targets`), hôtes du groupe séparés par des virgules, vide pour tous (une liste dans les variables de lancement fonctionne comme avant). Un *Limit* AWX doit garder l'hôte primaire. [`ci/awx/apply-cacerts.sh`](ci/awx/apply-cacerts.sh) déclare l'inventaire *WAS AIX cacerts* et le template, avec le credential Machine et le credential Vault qui ouvre `cacerts_storepass`.
+**AWX** — job *WAS AIX - cacerts: update* ([`traditional_cacerts_update.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_cacerts_update.yml)), formulaire ([`cacerts-update.json`](ci/awx/surveys/cacerts-update.json)) : **Inventory group** (`target_env_group`), une liste des groupes de `inventories/cacerts/hosts.yml` lue par le script, si bien qu'un groupe inexistant ne peut pas être répondu ; **Deployment targets** (`deployment_targets`), hôtes du groupe séparés par des virgules, vide pour tous (une liste dans les variables de lancement fonctionne comme avant). Un *Limit* AWX doit garder l'hôte primaire. [`ci/awx/apply-cacerts.sh`](ci/awx/apply-cacerts.sh) déclare l'inventaire *WAS AIX cacerts* et le template. Comme tous les templates, il demande ses credentials au lancement : la credential Machine du compte qui joint ces hôtes, et la credential Vault qui ouvre `cacerts_storepass`.
 
 Deux liens optionnels, chacun une variable au lancement des scripts :
 

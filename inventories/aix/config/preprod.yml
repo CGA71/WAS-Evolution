@@ -36,12 +36,12 @@ imcl_servers:
         location: /usr/IBM/IHS9
 
   # Serveur IHS multi-sites (pp-ihs-01_IHS_PLUGINS_response_file.xml).
-  pp-ihs-01:
+  pp-ihs-03:
     IHSPLG:
       - site: SITEA
       - site: AUDIENS
       - site: B2V
-      - site: GREFAC
+      - site: GREPAC
       - site: LOURMEL
       - site: NHCBTP
       - site: SITEB
@@ -50,13 +50,13 @@ imcl_servers:
 
   # Serveur IHS multi-sites (pp-ihs-02_IHS_PLUGINS_response_file.xml). STATRES
   # n'y a pas de plugin.
-  pp-ihs-02:
+  pp-ihs-04:
     IHSPLG:
       - site: SITEA
       - site: AUDIENS
       - site: B2V
       - site: CRP
-      - site: GREFAC
+      - site: GREPAC
       - site: KORELIO
       - site: LOURMEL
       - site: SITEB

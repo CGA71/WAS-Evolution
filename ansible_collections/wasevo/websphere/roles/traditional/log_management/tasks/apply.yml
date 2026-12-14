@@ -1,0 +1,24 @@
+---
+# One configuration of log_management_render.configs, on its scope - the
+# shared server_settings.yml, as every family 3, 5 and 6 role applies its
+# settings. log_config is the loop variable of tasks/main.yml.
+
+- name: Apply {{ log_config.name }}
+  ansible.builtin.include_role:
+    name: wasevo.websphere.traditional.config
+    tasks_from: server_settings.yml
+  vars:
+    settings_label: "logs {{ log_config.name }}"
+    # Already checked, all configurations at once, in tasks/main.yml.
+    settings_render:
+      settings: "{{ log_config.settings }}"
+      errors: []
+      warnings: []
+    settings_target: "{{ log_config.target }}"
+
+- name: Remember the servers it reached and the restarts it needs
+  ansible.builtin.set_fact:
+    log_management_servers: >-
+      {{ log_management_servers | combine(_settings_result.settings.servers | default({})) }}
+    log_management_restart: >-
+      {{ log_management_restart + (_settings_result.restart_required | default([])) }}

@@ -90,18 +90,17 @@ Ces optimisations ne touchent aucune tâche du rôle.
 
 ## 7. Bascule du job AWX
 
-1. **Vérifier les credentials dans AWX** :
-   - le credential Machine du compte qui joint les serveurs AIX (`AWX_CACERTS_MACHINE_CRED`) ;
-   - le credential Vault qui ouvre les `vault.yml` (`AWX_CACERTS_VAULT_CRED`, *WAS cacerts vault* par défaut). C'est le même mot de passe vault que pour l'ancien job.
+1. **Vérifier que les credentials existent dans AWX** :
+   - la credential Machine du compte qui joint les serveurs AIX ;
+   - la credential Vault qui ouvre les `vault.yml`, avec le même mot de passe vault que pour l'ancien job.
+
+   Comme pour tous les scripts `apply-*.sh` du projet, le script n'en attache aucune : le template les demande au lancement. Un lancement sans credential Machine se connecte en root et échoue (`Permission denied`).
 2. **Déclarer l'inventaire et le template** :
    ```
-   AWX_API=https://<awx>/api/v2 \
-   AWX_CACERTS_MACHINE_CRED="<credential machine>" \
-   AWX_CACERTS_VAULT_CRED="<credential vault>" \
-   bash ci/awx/apply-cacerts.sh
+   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-cacerts.sh
    ```
    Le script crée l'inventaire *WAS AIX cacerts*, alimenté depuis `inventories/cacerts/hosts.yml`, et le template *WAS AIX - cacerts: update*.
-3. **Premier lancement sur DEV**, sans préciser de cibles. Le résultat attendu est `ALREADY_COMPLIANT` sur les deux hôtes : c'était déjà le résultat de référence de l'ancien job. Si un hôte est redéployé, les deux jobs n'ont pas produit le même magasin, et il faut comparer les journaux avant d'aller plus loin.
+3. **Premier lancement sur DEV**, avec les deux credentials et sans préciser de cibles. Le résultat attendu est `ALREADY_COMPLIANT` sur les deux hôtes : c'était déjà le résultat de référence de l'ancien job. Si un hôte est redéployé, les deux jobs n'ont pas produit le même magasin, et il faut comparer les journaux avant d'aller plus loin.
 4. **Puis VAL, PRE et les périmètres de production**, un groupe à la fois.
 5. **Désactiver l'ancien Job Template**, sans le supprimer tout de suite.
 6. **Options**, si elles sont voulues : relancer `apply-cacerts.sh` avec `AWX_CACERTS_SCHEDULE_GROUP`, et `apply-fixpack.sh` avec `AWX_FIXPACK_CACERTS_GROUP`.

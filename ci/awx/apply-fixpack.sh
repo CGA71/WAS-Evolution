@@ -27,6 +27,14 @@
 #        WAS, SDK, IHS, plugin back to an older level (imcl rollback), the
 #        processes of the homes stopped beforehand (surveys/fixpack-rollback.json)
 #
+#   5. IBM HTTP Server alone, a job: no fix pack, just the Apache instances:
+#        WAS AIX - IHS: status, stop, start, restart    traditional_ihs_control.yml
+#        the instances come from the form (surveys/ihs-control.json), not from
+#        config/<env>.yml; a restart whose stop failed starts nothing
+#
+#   6. the incident audit, a job: security auditing, logs, report by mail:
+#        WAS AIX - Incident audit and analysis         traditional_incident_audit.yml
+#
 # Optional, AWX_FIXPACK_CACERTS_GROUP=<group of inventories/cacerts>: the
 # workflow rebuilds the WebSphere cacerts of that group right after the WAS
 # fix pack, the JVMs still stopped - "WAS AIX - cacerts: update"
@@ -52,14 +60,11 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-API="${AWX_API:-https://awx.example.internal/api/v2}"
-AWX_USER="${AWX_USER:-admin}"
+API="${AWX_API:-https://awx.cloud-tst.siteb/api/v2/}"
+AWX_USER="${AWX_USER:-ad16118}"
 WORKFLOW="${AWX_BATCH_WORKFLOW:-WAS AIX - Fix pack WAS by JVM batch}"
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_CELL_INVENTORY:-WAS AIX}"
-MACHINE_CRED="${AWX_MACHINE_CRED:-ServeurAIX (ansible)}"
-WAS_CRED_TYPE="${AWX_WAS_CRED_TYPE:-WAS administrative user}"
-VAULT_CRED="${AWX_VAULT_CRED:-WAS AIX vault}"
 FIXPACK_JT="WAS AIX - 2. Fix packs: Installation Manager"
 STOP_JT="WAS AIX - JVM stop by batch"
 START_JT="WAS AIX - JVM start by batch"
@@ -68,6 +73,8 @@ IHS_JT="WAS AIX - Fix pack: IHS and plugin"
 ROLLBACK_JT="WAS AIX - Fix pack: come back"
 CACERTS_JT="WAS AIX - cacerts: update"
 CACERTS_GROUP="${AWX_FIXPACK_CACERTS_GROUP:-}"
+IHS_CONTROL_JT="WAS AIX - IHS: status, stop, start, restart"
+INCIDENT_JT="WAS AIX - Incident audit and analysis"
 JVM_BATCHES=(512 1024 1536 2048)
 COL=ansible_collections/wasevo/websphere/playbooks
 
@@ -160,20 +167,8 @@ PROJECT_ID="$(id_of projects "$PROJECT")"
 [ -n "$PROJECT_ID" ] || die "no project \"$PROJECT\""
 INV_ID="$(id_of inventories "$INVENTORY")"
 [ -n "$INV_ID" ] || die "no inventory \"$INVENTORY\" - run apply-cell-workflow.sh first"
-MACHINE_CRED_ID="$(id_of credentials "$MACHINE_CRED")"
-[ -n "$MACHINE_CRED_ID" ] || die "no credential \"$MACHINE_CRED\""
 FIXPACK_ID="$(id_of job_templates "$FIXPACK_JT")"
 [ -n "$FIXPACK_ID" ] || die "no template \"$FIXPACK_JT\" - run apply-cell-workflow.sh first"
-VAULT_CRED_ID="$(id_of credentials "$VAULT_CRED")"
-[ -n "$VAULT_CRED_ID" ] || note "no credential \"$VAULT_CRED\" (docs/vault.md): needed only if sudo su - asks a password"
-CT_ID="$(id_of credential_types "$WAS_CRED_TYPE")"
-WAS_CRED_ID=""
-if [ -n "$CT_ID" ]; then
-    WAS_CRED_ID="$(api GET "/credentials/?credential_type=$CT_ID" | py 'import sys,json
-d=json.load(sys.stdin)
-print(d["results"][0]["id"] if d.get("count") else "")')"
-fi
-[ -n "$WAS_CRED_ID" ] || note "no \"$WAS_CRED_TYPE\" credential: stopServer.sh relies on soap.client.props"
 EE_ID="$(api GET "/job_templates/$FIXPACK_ID/" | py 'import sys,json;print(json.load(sys.stdin).get("execution_environment") or "")')"
 
 # The project first: a template naming a playbook pushed after the project's
@@ -188,22 +183,6 @@ ok "project updated"
 # ---------------------------------------------------------------------------
 say "Job templates"
 # ---------------------------------------------------------------------------
-# Attach a credential, then read the template's credentials back: AWX answers a
-# refused attach with a JSON body, not an HTTP failure curl would see. Without
-# its Machine credential a job connects as the execution environment's own
-# account - "ssh root@<host>: Permission denied" - so a missing one stops the
-# script, with AWX's reason.
-attach_cred() {
-    local jt="$1" cred="$2" answer
-    [ -n "$cred" ] || return 0
-    answer="$(api POST "/job_templates/$jt/credentials/" -d "{\"id\": $cred}")" || true
-    if ! api GET "/job_templates/$jt/credentials/?page_size=200" | py 'import sys,json
-sys.exit(0 if any(str(c["id"]) == sys.argv[1] for c in json.load(sys.stdin).get("results", [])) else 1)' "$cred"; then
-        printf '   FAIL  credential %s not attached to template %s - AWX said: %s\n' \
-            "$cred" "$jt" "${answer:0:400}" >&2
-        return 1
-    fi
-}
 # spec: a form file, or several joined by "+" - their questions merged, in
 # that order, under the first one's name. A name without a directory is one of
 # surveys/.
@@ -231,16 +210,12 @@ name, playbook, inv, proj, ee, extra = sys.argv[1:7]
 b = {"name": name, "job_type": "run", "inventory": int(inv), "project": int(proj),
      "playbook": playbook, "become_enabled": True, "verbosity": 1, "timeout": 7200,
      "ask_job_type_on_launch": True, "ask_variables_on_launch": True,
+     "ask_credential_on_launch": True,
      "extra_vars": "---\n%s\n" % extra}
 if ee:
     b["execution_environment"] = int(ee)
 print(json.dumps(b))' "$name" "$COL/$playbook" "$INV_ID" "$PROJECT_ID" "$EE_ID" "$extra" > "$BODY"
     id="$(upsert job_templates "$name")"
-    attach_cred "$id" "$MACHINE_CRED_ID" || die "$name has no Machine credential: its jobs would ssh as root"
-    attach_cred "$id" "$VAULT_CRED_ID" || note "$name: vault credential not attached"
-    attach_cred "$id" "$WAS_CRED_ID" || note "$name: WAS credential not attached"
-    ok "$name: credentials $(api GET "/job_templates/$id/credentials/" | py 'import sys,json
-print(", ".join(c["name"] for c in json.load(sys.stdin).get("results", [])))')" >&2
     form "job_templates/$id" "$spec" "$name" >&2
     printf '%s' "$id"
 }
@@ -249,7 +224,8 @@ START_ID="$(make_jt "$START_JT" traditional_jvm_start.yml jvm-batch.json+jvm-nod
 make_jt "$DMGR_JT" traditional_fixpack_dmgr.yml fixpack-target.json "fixpack_dmgr_hosts: dmgr" >/dev/null
 make_jt "$IHS_JT" traditional_fixpack_ihs.yml fixpack-target.json "fixpack_ihs_hosts: was_install" >/dev/null
 make_jt "$ROLLBACK_JT" traditional_fixpack_rollback.yml fixpack-rollback.json "fixpack_hosts: was_install" >/dev/null
-attach_cred "$FIXPACK_ID" "$VAULT_CRED_ID" || note "$FIXPACK_JT: vault credential not attached"
+make_jt "$IHS_CONTROL_JT" traditional_ihs_control.yml ihs-control.json "ihs_hosts: was_install" >/dev/null
+make_jt "$INCIDENT_JT" traditional_incident_audit.yml incident-audit.json "incident_audit_hosts: was_install" >/dev/null
 
 # ---------------------------------------------------------------------------
 say "Workflow"

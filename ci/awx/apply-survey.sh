@@ -39,8 +39,8 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 SPEC="${SURVEY_SPEC:-$HERE/surveys/was-build.json}"
-API="${AWX_API:-https://awx.example.internal/api/v2}"
-AWX_USER="${AWX_USER:-admin}"
+API="${AWX_API:-https://awx.cloud-tst.siteb/api/v2/}"
+AWX_USER="${AWX_USER:-ad16118}"
 WORKFLOW="${AWX_WORKFLOW:-WAS AIX - cell on ServeurAIX}"
 
 say() { printf '\n== %s\n' "$*"; }

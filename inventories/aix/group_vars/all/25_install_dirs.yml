@@ -75,6 +75,17 @@ im_preferences_dir: ""
 was_home: "{{ was_binaries_base_dir }}/AppServer"
 was_manageprofiles_cmd: "{{ was_home }}/bin/manageprofiles.sh"
 was_managesdk_cmd: "{{ was_home }}/bin/managesdk.sh"
+was_product_xml: "{{ was_home }}/properties/version/WAS.product"
+cacerts_source_path: "{{ was_home }}/java/8.0/jre/lib/security/cacerts"
+
+# Chemins côté cibles
+# Propriétés du fichier (user SSH distant = was)
+cacerts_target_dir: "{{ was_binaries_base_dir}}/certificates"
+cacerts_target_file: "{{ cacerts_target_dir }}/cacerts"
+cacerts_owner: "was"
+cacerts_group: "was"
+cacerts_mode: "0640"
+cacerts_target_dir_mode: "0750"
 
 # The Java SDK of an installation, relative to its home - WAS, IHS or the
 # plugin all carry it there. was_java_bin_dir is the WAS installation's: the

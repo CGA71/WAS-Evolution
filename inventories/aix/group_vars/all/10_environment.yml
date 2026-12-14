@@ -14,7 +14,7 @@
 
 # The channel keeps a default: it is a second, independent input and this inventory
 # only ever exercises one.
-was_channel: Extranet
+was_channel: Intranet
 
 # This inventory has no environment group, deliberately: hosts.yml declares the role
 # group only, because the same server can be built as any environment. So the

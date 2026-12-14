@@ -49,8 +49,8 @@ AWX_INVENTORY="WAS AIX" \
 
 | # | Script | Crée | A besoin de |
 |---|---|---|---|
-| 1 | `apply-cell-workflow.sh` | inventaire `WAS AIX` et sa source, templates 0 à 8, workflow `WAS AIX - cell on ServeurAIX` ; lance aussi `apply-survey.sh` | projet, credential machine, un environnement d'exécution |
-| 2 | `apply-templates.sh` | templates de configuration 9 à 23, ajoutés au workflow ; type de credential `WAS administrative user` | étape 1 |
+| 1 | `apply-cell-workflow.sh` | inventaire `WAS AIX` et sa source, templates 0 à 8, workflow `WAS AIX - cell on ServeurAIX` ; lance aussi `apply-survey.sh` | projet, un environnement d'exécution |
+| 2 | `apply-templates.sh` | templates de configuration 9 à 23, ajoutés au workflow | étape 1 |
 | 3 | `apply-survey.sh` | formulaire du workflow et des templates, invite *Job type* (Check) | étapes 1 et 2 — à relancer après 2 pour couvrir les nouveaux templates |
 | 4 | `apply-fixpack.sh` | templates fix pack deployment manager et IHS/plugin, arrêt/démarrage des JVM par lot, workflow `WAS AIX - Fix pack WAS by JVM batch` | étape 1 (inventaire, template `WAS AIX - 2. Fix packs: Installation Manager`), projet sur `features` |
 | 5 | `apply-application-workflows.sh` | workflows `WAS AIX - Application: deploy` et `decommission`, template `Applications - portal` | étape 1 |
@@ -64,9 +64,7 @@ l'étape 1 n'a pas été faite.
 | Variable | Défaut | Script |
 |---|---|---|
 | `AWX_PROJECT` | `WAS Evolution` | tous |
-| `AWX_MACHINE_CRED` | `ServeurAIX (ansible)` | tous |
 | `AWX_CELL_INVENTORY` / `AWX_INVENTORY` | `WAS AIX` | 1, 2, 4, 5 |
-| `AWX_VAULT_CRED` | `WAS AIX vault` | 4 |
 | `AWX_APP_INVENTORY_ENVIRONMENTS` | vide | 5 — vide : pas de lecture quotidienne planifiée |
 | `AWX_WEB_MACHINE_CRED` | `AWX web front (ansible)` | 5 — absente : à rattacher à la main au template du portail |
 | `AWX_ORGANIZATION` | `Default` | 6 |
@@ -83,3 +81,53 @@ bash ci/awx/apply-survey.sh --show            # formulaires attachés
 Attendu après les six étapes : le projet, l'inventaire `WAS AIX`, quatre
 workflows (cellule, fix pack WAS par lot de JVM, déploiement et
 décommissionnement d'application) et leurs templates.
+
+## 6. Copier un projet et ses workflows vers un autre AWX
+
+`awx-transfer.py` (python3 seul) exporte en JSON un projet, des workflows ou
+des job templates **avec tout ce dont ils ont besoin** (templates lancés,
+workflows imbriqués, inventaires et leurs sources, environnements
+d'exécution, types de credential personnalisés, labels, surveys, graphe des
+workflows, planifications), puis le rejoue sur un autre AWX. Tout est écrit
+par nom, jamais par id : l'import retrouve chaque objet par son nom et le
+met à jour, ou le crée. Un rejeu ne change rien.
+
+```sh
+# sur l'AWX source
+export AWX_API=https://<awx-features>/api/v2
+python3 ci/awx/awx-transfer.py export -o awx.json \
+    --project "WAS Evolution" --all-workflows
+
+# sur l'AWX cible : d'abord à blanc, puis pour de bon
+export AWX_API=https://<awx-fab>/api/v2
+python3 ci/awx/awx-transfer.py import awx.json --dry-run
+python3 ci/awx/awx-transfer.py import awx.json \
+    --project-branch "WAS Evolution=fab" \
+    --project-url "WAS Evolution=https://<gitlab>/<groupe>/was-evolution.git"
+```
+
+| Option (import) | Effet |
+|---|---|
+| `--dry-run` | ne fait que lire, dit ce qui serait créé, modifié, supprimé |
+| `--project-branch NOM=BRANCHE` | branche ou tag du projet sur la cible |
+| `--project-url NOM=URL` | dépôt du projet sur la cible (GitLab interne…) |
+| `--map TYPE:ANCIEN=NOUVEAU` | renomme à l'arrivée : `credential:"ServeurAIX (ansible)"="AIX prod"`, `project:…`, `inventory:…`, `organization:…` |
+| `--no-survey` | aucun survey : retirés et désactivés sur la cible |
+| `--schedules` | rejoue aussi les planifications (`--disable-schedules` : créées désactivées) |
+| `--skip-project-update` | ne synchronise pas le projet (les templates peuvent alors être refusés) |
+
+À l'export : `--project NOM` (le projet et tous ses job templates ;
+`--project-only` pour le projet seul), `--workflow NOM`, `--job-template NOM`
+(répétables), `--all-workflows`, `--no-schedules`.
+
+**Jamais copié** : les credentials (AWX ne rend pas leurs secrets) et les
+organisations. Le fichier les liste ; elles doivent exister sur la cible,
+l'import dit lesquelles manquent et rattache les autres. Les valeurs par
+défaut des questions de type mot de passe sont vidées à l'export.
+
+**Attention** : l'import rend la cible identique au fichier pour ce qu'il
+contient. Un nœud de workflow absent du fichier est **supprimé** sur la
+cible. Ce qui n'est pas dans le fichier n'est pas touché. Lancer `--dry-run`
+d'abord.
+
+Testé contre un faux AWX : `python3 ci/test-awx-transfer.py`.

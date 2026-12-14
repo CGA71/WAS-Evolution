@@ -1,0 +1,12 @@
+---
+galaxy_info:
+  role_name: traditional_log_management
+  author: neo
+  description: >-
+    Every log setting of the application servers and node agents - basic or HPEL, trace, SystemOut and SystemErr and their rotation, activity.log, native logs, HPEL repositories, dump directories - one configuration per cluster, server or node agent; and the purge of the javacores and dumps.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+
+# Deliberately empty: model and traditional.config are included where they are
+# used, so this role stays runnable on its own.
+dependencies: []

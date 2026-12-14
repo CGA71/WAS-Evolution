@@ -20,8 +20,8 @@
 
 set -euo pipefail
 
-API="${AWX_API:-https://awx.example.internal/api/v2}"
-AWX_USER="${AWX_USER:-admin}"
+API="${AWX_API:-https://awx.cloud-tst.siteb/api/v2/}"
+AWX_USER="${AWX_USER:-ad16118}"
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 
 say() { printf '\n== %s\n' "$*"; }

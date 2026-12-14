@@ -1,0 +1,36 @@
+---
+# On a federated node: the dump directories its servers were given by
+# tasks/main.yml, which published log_management_dump_dirs on the deployment
+# manager host. A JVM whose IBM_JAVACOREDIR does not exist writes its dumps
+# elsewhere, so they are created before any server restarts.
+#
+# As the WAS account (the play becomes it), so they belong to it.
+
+- name: Resolve the model and the names
+  ansible.builtin.include_role:
+    name: wasevo.websphere.model
+  tags: [log_management, always]
+
+- name: The dump directories of this node
+  ansible.builtin.set_fact:
+    log_management_node_dirs: >-
+      {{ (hostvars[_dmgr].log_management_dump_dirs | default([]))
+         | selectattr('node', 'equalto', was_node_name)
+         | map(attribute='path') | unique | list }}
+  vars:
+    _dmgr: "{{ (groups[was_dmgr_group | default('dmgr')] | default(['none'])) | first }}"
+  tags: [log_management]
+
+- name: Create them
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    mode: "{{ log_management_dump_dir_mode }}"
+  loop: "{{ log_management_node_dirs }}"
+  tags: [log_management]
+
+- name: Report
+  ansible.builtin.debug:
+    msg: >-
+      {{ was_node_name }}: {{ log_management_node_dirs | join(', ') | default('no dump directory to create', true) }}
+  tags: [log_management]

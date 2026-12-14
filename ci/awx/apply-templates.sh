@@ -22,22 +22,17 @@
 # rather than the whole chain. The workflow runs them in order; a job template
 # run on its own does the same work for that step alone. See README section 18.
 #
-# WHAT IT DOES NOT DO. It creates no credential carrying a secret. The WAS
-# administrative password is typed once into AWX by a human - this script only
-# creates the credential TYPE that carries it, so that the password reaches the
-# playbook as an injected extra var and never as a template variable, which is
-# plain text anyone with read access can see.
+# WHAT IT DOES NOT DO. It creates and attaches no credential: they are picked
+# at launch.
 
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-API="${AWX_API:-https://awx.example.internal/api/v2}"
-AWX_USER="${AWX_USER:-admin}"
+API="${AWX_API:-https://awx.cloud-tst.siteb/api/v2/}"
+AWX_USER="${AWX_USER:-ad16118}"
 WORKFLOW="${AWX_WORKFLOW:-WAS AIX - cell on ServeurAIX}"
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_INVENTORY:-WAS AIX}"
-MACHINE_CRED="${AWX_MACHINE_CRED:-ServeurAIX (ansible)}"
-WAS_CRED_TYPE="${AWX_WAS_CRED_TYPE:-WAS administrative user}"
 COL=ansible_collections/wasevo/websphere/playbooks
 
 say() { printf '\n== %s\n' "$*"; }
@@ -122,9 +117,7 @@ PROJECT_ID="$(id_of projects "$PROJECT")"
 [ -n "$PROJECT_ID" ] || die "no project named \"$PROJECT\""
 INV_ID="$(id_of inventories "$INVENTORY")"
 [ -n "$INV_ID" ] || die "no inventory named \"$INVENTORY\""
-MACHINE_CRED_ID="$(id_of credentials "$MACHINE_CRED")"
-[ -n "$MACHINE_CRED_ID" ] || die "no credential named \"$MACHINE_CRED\""
-ok "workflow $WF_ID, project $PROJECT_ID, inventory $INV_ID, machine credential $MACHINE_CRED_ID"
+ok "workflow $WF_ID, project $PROJECT_ID, inventory $INV_ID"
 
 # ---------------------------------------------------------------------------
 # Sync the project first
@@ -197,75 +190,18 @@ STEPS=(
   "WAS AIX - 19. Global security and user registry|$COL/traditional_security.yml|config_dmgr_hosts: dmgr"
   "WAS AIX - 20. Web services policy sets|$COL/traditional_policy_sets.yml|config_dmgr_hosts: dmgr"
   "WAS AIX - 21. Dynamic cache|$COL/traditional_dynamic_cache.yml|config_dmgr_hosts: dmgr"
-  "WAS AIX - 22. Logging, trace and HPEL|$COL/traditional_logging.yml|config_dmgr_hosts: dmgr"
+  "WAS AIX - 22. Log management: logs, rotation, HPEL, dumps|$COL/traditional_log_management.yml|config_dmgr_hosts: dmgr"
   "WAS AIX - 23. PMI|$COL/traditional_pmi.yml|config_dmgr_hosts: dmgr"
   "WAS AIX - 24. Log root of the nodes|$COL/traditional_log_root.yml|config_dmgr_hosts: dmgr"
 )
 
-# ---------------------------------------------------------------------------
-# The credential type for the WAS administrator
-# ---------------------------------------------------------------------------
-# The profile, cluster and member roles all need was_admin_user and
-# was_admin_password, and they default to empty and refuse clearly rather than
-# shipping "wsadmin"/"wsadmin" the way the source repository did.
-#
-# A credential type is how that password reaches a playbook without being
-# stored in the clear: AWX injects it as an extra var at launch, keeps it
-# encrypted at rest and masks it in the output. Putting it in a template's
-# extra_vars instead would put it in plain text, readable by anyone who can
-# view the template.
-say "Credential type"
-CT_ID="$(id_of credential_types "$WAS_CRED_TYPE")"
-CT_BODY="$(py '
-import json
-print(json.dumps({
-    "name": __import__("sys").argv[1],
-    "description": "The WAS cell administrator. Injected as extra vars, so it "
-                   "never appears in a job template or a log.",
-    "kind": "cloud",
-    "inputs": {
-        "fields": [
-            {"id": "was_admin_user", "label": "Administrative user",
-             "type": "string", "help_text": "The deployment manager administrator, not a local account."},
-            {"id": "was_admin_password", "label": "Password",
-             "type": "string", "secret": True},
-        ],
-        "required": ["was_admin_user", "was_admin_password"],
-    },
-    "injectors": {
-        "extra_vars": {
-            "was_admin_user": "{{ was_admin_user }}",
-            "was_admin_password": "{{ was_admin_password }}",
-        }
-    },
-}))' "$WAS_CRED_TYPE")"
-
-if [ "${1:-}" != "--show" ]; then
-    if [ -n "$CT_ID" ]; then
-        api PATCH "/credential_types/$CT_ID/" -d "$CT_BODY" >/dev/null \
-            || die "could not update the credential type"
-        ok "\"$WAS_CRED_TYPE\" updated (id $CT_ID)"
-    else
-        CT_ID="$(api POST "/credential_types/" -d "$CT_BODY" \
-                 | py 'import sys,json;print(json.load(sys.stdin).get("id",""))')"
-        [ -n "$CT_ID" ] || die "could not create the credential type"
-        ok "\"$WAS_CRED_TYPE\" created (id $CT_ID)"
-    fi
-fi
-
-# Is there a credential OF that type yet? One cannot be created here: it holds
-# a password, and a password does not come from a repository.
-WAS_CRED_ID="$(api GET "/credentials/?credential_type=$CT_ID" | py 'import sys,json
-d=json.load(sys.stdin)
-print(d["results"][0]["id"] if d.get("count") else "")')"
-if [ -n "$WAS_CRED_ID" ]; then
-    ok "a credential of that type exists (id $WAS_CRED_ID) and will be attached"
-else
-    note "no credential of that type yet. Create one in AWX - Resources,"
-    note "Credentials, type \"$WAS_CRED_TYPE\" - and re-run this script to"
-    note "attach it. Until then these templates ask for a credential at"
-    note "launch, so a run is still possible by picking it in the dialog."
-fi
+# Templates of their own, NOT wired into the install workflow: operations, not
+# steps of a build. The purge of the javacores and dumps is meant to be
+# scheduled in AWX (Schedules, on the template) - the schedule's extra
+# variables give it was_environment, as a launch would.
+STANDALONE=(
+  "WAS AIX - Log cleanup: javacores and dumps|$COL/traditional_log_cleanup.yml|"
+)
 
 # ---------------------------------------------------------------------------
 # Show
@@ -293,7 +229,9 @@ fi
 say "Job templates"
 
 JT_IDS=()
-for step in "${STEPS[@]}"; do
+step_index=0
+for step in "${STEPS[@]}" "${STANDALONE[@]}"; do
+    step_index=$((step_index + 1))
     name="${step%%|*}"
     rest="${step#*|}"
     playbook="${rest%%|*}"
@@ -317,9 +255,7 @@ body = {
     # way to rehearse an install was to perform it.
     "ask_job_type_on_launch": True,
     "ask_variables_on_launch": True,
-    # Until a WAS administrative credential exists, the operator picks one at
-    # launch. Once it exists this script attaches it and the prompt is just a
-    # way to override it.
+    # No credential is attached here: the operator picks them at launch.
     "ask_credential_on_launch": True,
 }
 if extra.strip():
@@ -343,15 +279,10 @@ print(d["id"])')"
         ok "created  $name (id $jt_id)"
     fi
 
-    # Credentials are a sub-collection, not a field: they are attached, and
-    # attaching one that is already attached is accepted.
-    api POST "/job_templates/$jt_id/credentials/" \
-        -d "{\"id\": $MACHINE_CRED_ID}" >/dev/null || true
-    if [ -n "$WAS_CRED_ID" ]; then
-        api POST "/job_templates/$jt_id/credentials/" \
-            -d "{\"id\": $WAS_CRED_ID}" >/dev/null || true
+    # Only the build steps go into the workflow.
+    if [ "$step_index" -le "${#STEPS[@]}" ]; then
+        JT_IDS+=("$jt_id")
     fi
-    JT_IDS+=("$jt_id")
 done
 
 # ---------------------------------------------------------------------------

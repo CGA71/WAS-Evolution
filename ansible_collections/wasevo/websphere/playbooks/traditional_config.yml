@@ -25,7 +25,7 @@
 #   traditional_policy_sets.yml      web services policy sets            family 1
 #   traditional_jpa.yml              the JPA level and defaults          family 2
 #   traditional_dynamic_cache.yml    the dynamic cache                   family 5
-#   traditional_logging.yml          logging, trace and HPEL             family 5
+#   traditional_log_management.yml   logs, rotation, HPEL, dumps         family 5
 #   traditional_pmi.yml              PMI                                 family 6
 #
 # DEPENDENCY ORDER, NOT FAMILY ORDER. The roles are catalogued under API
@@ -100,8 +100,8 @@
 - name: The dynamic cache service and servlet caching of every server
   import_playbook: traditional_dynamic_cache.yml
 
-- name: The log and trace mode of every server
-  import_playbook: traditional_logging.yml
+- name: Every log setting of the servers and node agents, by scope
+  import_playbook: traditional_log_management.yml
 
 - name: The Performance Monitoring Infrastructure of every server
   import_playbook: traditional_pmi.yml

@@ -1,0 +1,156 @@
+---
+# Log management: every log setting of the application servers and the node
+# agents of a cell, one configuration per scope, on a site baseline. And,
+# apart, the purge of the javacores and dumps the JVMs leave behind.
+# Family 5, proprietary and extended APIs.
+#
+# Replaces the former logging role: same settings and many more, by scope.
+#
+# ==========================================================================
+# THE CONFIGURATIONS - playbooks/traditional_log_management.yml
+# ==========================================================================
+#
+# log_management is a list, one configuration per SCOPE:
+#
+#   scope: {cluster: ClusterEXT01}               every member of the cluster,
+#                                                read from the cell
+#   scope: {node: WasNode01, server: srv01}      one application server
+#   scope: {nodeagent: WasNode01}                the node agent of one node
+#   scope: {nodeagent: "*"}                      the node agent of every node
+#
+# THE MOST PRECISE SCOPE WINS, WHOLE. A server with a configuration of its own
+# is left out of its cluster's; a node agent with one is left out of "*". Two
+# configurations never write the same server, so a replay changes nothing.
+# Two configurations of the same scope are refused.
+#
+# log_management_defaults is the site baseline, under every configuration:
+# same keys as a configuration, without name and scope. A configuration
+# overrides it key by key, section by section - hpel one level deeper (log,
+# trace, text_log). What a configuration does not declare comes from there.
+#
+# Every key of a configuration, every one optional except scope:
+#
+#   - name: ext01                     # shown in the run; default: its position
+#     scope: {cluster: ClusterEXT01}
+#     mode: basic                     # basic | hpel - here or in the defaults
+#
+#     trace:
+#       spec: "*=info:com.example.*=fine"   # both modes
+#       # basic mode only - in hpel mode, see hpel.trace
+#       output: file                  # file | memory (a ring buffer, dumped on demand)
+#       format: basic                 # basic | advanced | log_analyzer
+#       memory_buffer: 8              # thousands of entries, output memory
+#       file: "${SERVER_LOG_ROOT}/trace.log"
+#       max_size_mb: 20               # rotation of trace.log
+#       backups: 5                    # rotated trace files kept, 1-999
+#
+#     # basic mode only: SystemOut.log and SystemErr.log, and their rotation
+#     system_out:
+#       file: "${SERVER_LOG_ROOT}/SystemOut.log"
+#       rollover: size                # size | time | both | none
+#       max_size_mb: 50               # size, both
+#       start_hour: 24                # time, both - first rotation, 1-24
+#       period_hours: 24              # time, both - then every N hours
+#       backups: 10                   # rotated files kept, 1-999; not with none
+#       format: basic                 # basic | advanced
+#       format_writes: true           # System.out lines formatted as log entries
+#       suppress_writes: false        # drop what applications print
+#       suppress_stack_trace: false   # drop the stack traces printed
+#     system_err: { same keys as system_out }
+#
+#     message_filter: none            # basic: none | severe | warning | info
+#     service_log:                    # basic: activity.log, read with showlog
+#       enabled: true
+#       file: "${LOG_ROOT}/activity.log"
+#       max_size_mb: 2
+#
+#     # both modes: what the process itself writes. WAS NEVER ROTATES THEM:
+#     # the purge (log_cleanup below) is the only bound on their size.
+#     native_logs:
+#       stdout: "${SERVER_LOG_ROOT}/native_stdout.log"
+#       stderr: "${SERVER_LOG_ROOT}/native_stderr.log"
+#
+#     # hpel mode only: the binary repositories, read with logViewer.sh
+#     hpel:
+#       log:
+#         directory: "${SERVER_LOG_ROOT}"
+#         max_size_mb: 500            # purge by size; false: off
+#         max_age: 72h                # purge by age, whole hours; false: off
+#         out_of_space: purge_old     # purge_old | stop_server | stop_logging
+#         buffering: true
+#         file_switch_hour: 0         # start a new file each day at 0-23; false: off
+#       trace: { same keys as log, and:
+#         storage: directory          # directory | memory
+#         memory_buffer_mb: 4 }       # storage memory
+#       text_log: { same keys as log, and:
+#         enabled: true               # also the TextLog a human reads
+#         format: basic               # basic | advanced
+#         include_trace: false }
+#
+#     # both modes: where the JVM writes its javacores (IBM_JAVACOREDIR),
+#     # heap dumps (IBM_HEAPDUMPDIR) and system dumps (IBM_COREDIR). Unset, it
+#     # writes them in its working directory - the profile root. Absolute
+#     # paths are created on each node, owned by the WAS account.
+#     dumps:
+#       directory: /was_commun/applogs/{server}/dumps   # the three at once
+#       javacore: ...                 # or each its own
+#       heapdump: ...
+#       core: ...
+#
+# {node} and {server} are replaced per server - in every path. WAS variables
+# (${LOG_ROOT}, ${SERVER_LOG_ROOT}) are left for WAS to resolve.
+#
+# REFUSED BEFORE ANY SESSION, all at once:
+#   - a section of the other mode (system_out with hpel, hpel with basic) -
+#     WAS keeps it and never uses it. Inherited from the defaults, it is
+#     dropped instead: the defaults serve both modes;
+#   - a rotation setting the rollover type does not use (max_size_mb with
+#     rollover time...), same reason, same exception for the defaults;
+#   - a file or directory every member of a cluster would share - put
+#     {server} or ${SERVER_LOG_ROOT} in it; {node} for every node agent, all
+#     named nodeagent;
+#   - a trace specification that is not <component>=<level>; *=all, *=finest,
+#     *=finer, *=fine are accepted with a warning;
+#   - a scope twice, a node agent given as {node, server: nodeagent}.
+#
+# These settings apply when each server starts: the run lists the servers to
+# restart, and restarts none (the JVM batch jobs do).
+log_management: []
+log_management_defaults: {}
+
+# Mode of the dump directories this role creates on the nodes.
+log_management_dump_dir_mode: "0750"
+
+# ==========================================================================
+# THE PURGE - playbooks/traditional_log_cleanup.yml, a job of its own
+# ==========================================================================
+#
+# On each host of the cell - the deployment manager's and every node's - as
+# the WAS account, removes the files matching patterns older than
+# older_than_days:
+#
+#   profile_root   the profile directory (was_profile_path), ITS TOP LEVEL
+#                  ONLY: that is where a JVM writes its dumps by default, and
+#                  below it are the configuration and the applications
+#   log_root       the logs (was_log_root, else <profile>/logs), recursively
+#   paths          further directories, recursively - a dumps.directory
+#                  outside the log root, for instance
+#
+# The configuration never removes a file: only this job does. In check mode
+# (AWX "Check", --check) it lists what it would remove and removes nothing.
+log_cleanup:
+  older_than_days: 30
+  profile_root: true
+  log_root: true
+  paths: []
+  # javacores, heap dumps, system dumps, snap traces, JIT dumps - the IBM
+  # JVM's own names. Glob patterns on the file name.
+  patterns:
+    - "javacore.*.txt"
+    - "heapdump.*.phd"
+    - "core.*.dmp"
+    - "Snap.*.trc"
+    - "jitdump.*.dmp"
+  # Added to the patterns above - a site's own, such as the rotated logs of
+  # a server that no longer exists. Same age.
+  extra_patterns: []

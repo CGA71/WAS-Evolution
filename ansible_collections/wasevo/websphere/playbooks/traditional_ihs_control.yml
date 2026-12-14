@@ -1,0 +1,27 @@
+---
+# IBM HTTP Server: status, stop, start or restart of its Apache instances.
+#
+#   ansible-playbook -i inventories/aix <this> -e ihs_action=restart
+#   ansible-playbook -i inventories/aix <this> -e ihs_action=stop -e ihs_instances=/usr/IBM/IHS9
+#   ansible-playbook -i inventories/aix <this> -e ihs_action=status \
+#       -e ihs_instances=/usr/IBM/IHS9/SITEA,/usr/IBM/IHS9/SITEB
+#
+# The instances - an IHS profile is an Apache instance - are the form's
+# answer (ihs_instances, directories separated by commas), else the IHS home
+# of the fix pack form (fixpack_ihs_home), else the inventory's ihs_home. No
+# config/<env>.yml is read: a server the environment's file does not declare
+# can be stopped and started. Every instance is handled at once, apachectl -k
+# stop (killed past ihs_stop_timeout) then apachectl -k start; a restart whose
+# stop failed starts nothing.
+#
+# A production answer (was_environment PROD) needs model_allow_production=true
+# for anything but status.
+#
+# AWX: "WAS AIX - IHS: status, stop, start, restart" (ci/awx/apply-fixpack.sh).
+
+- name: IBM HTTP Server - status, stop, start or restart
+  hosts: "{{ ihs_hosts | default('was_install') }}"
+  gather_facts: false
+
+  roles:
+    - role: wasevo.websphere.traditional.ihs

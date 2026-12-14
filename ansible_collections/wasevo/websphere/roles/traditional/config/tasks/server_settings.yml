@@ -15,9 +15,11 @@
 #       settings_target: "{{ transactions_target }}"
 #
 # settings_render is {"settings": {...}, "errors": [...], "warnings": [...]}.
-# settings_target is {} for the run's cluster, or {node, server} for one
-# server - which a standalone topology must name, since no convention names
-# its server.
+# settings_target is {} for the run's cluster, {cluster} for another, {node,
+# server} for one server - which a standalone topology must name, since no
+# convention names its server - or {nodeagent: <node> | "*"} for node agents.
+# Each may carry exclude: [node/server, ...], the servers a more precise
+# declaration covers (log_management).
 
 - name: Every setting must be one WAS applies as declared - {{ settings_label }}
   ansible.builtin.assert:
@@ -43,6 +45,7 @@
   ansible.builtin.assert:
     that:
       - _settings_target.cluster is defined
+        or _settings_target.nodeagent is defined
         or (_settings_target.node is defined and _settings_target.server is defined)
     fail_msg: >-
       was_topology is "{{ was_topology }}", which has no cluster, and
@@ -50,9 +53,14 @@
       {node: <node>, server: <server>} - nothing derives a standalone
       server's name.
     success_msg: >-
-      {{ 'every member of cluster ' ~ _settings_target.cluster
+      {{ ('every member of cluster ' ~ _settings_target.cluster)
          if _settings_target.cluster is defined
-         else 'server ' ~ _settings_target.server ~ ' on ' ~ _settings_target.node }}
+         else (('every node agent' if _settings_target.nodeagent == '*'
+                else 'the node agent of ' ~ _settings_target.nodeagent)
+               if _settings_target.nodeagent is defined
+               else 'server ' ~ _settings_target.server ~ ' on ' ~ _settings_target.node) }}{{
+      (', except ' ~ (_settings_target.exclude | join(', ')))
+      if _settings_target.exclude | default([]) | length > 0 else '' }}
 
 - name: Administrative credentials must be supplied to reach the cell
   ansible.builtin.assert:
@@ -90,6 +98,7 @@
     target: "{{ _settings_target }}"
     components: "{{ settings_render.settings.components | default({}) }}"
     jvm_properties: "{{ settings_render.settings.jvm_properties | default({}) }}"
+    process_env: "{{ settings_render.settings.process_env | default({}) }}"
     cluster_attributes: "{{ settings_render.settings.cluster_attributes | default({}) }}"
     jpa_spec_level: "{{ settings_render.settings.jpa_spec_level | default(omit) }}"
     requires_datasources: "{{ settings_render.settings.requires_datasources | default([]) }}"

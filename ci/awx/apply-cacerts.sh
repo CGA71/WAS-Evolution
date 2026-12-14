@@ -9,10 +9,11 @@
 #
 #   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-cacerts.sh
 #
-# The inventory's vault.yml files hold cacerts_storepass: the template needs
-# the Vault credential that opens them (AWX_CACERTS_VAULT_CRED), and the
-# Machine credential of the account that reaches those hosts
-# (AWX_CACERTS_MACHINE_CRED).
+# CREDENTIALS. As for every apply-*.sh, none is looked up or attached: the
+# template asks them at launch - the Machine credential of the account that
+# reaches those hosts, and the Vault credential that opens the inventory's
+# vault.yml files (cacerts_storepass). The inventory import does not need the
+# vault password: encrypted values are imported encrypted and opened by the job.
 #
 # The form: "Inventory group" becomes a list of the groups of hosts.yml, read
 # here, so a launch cannot name a group that does not exist; "Deployment
@@ -34,8 +35,6 @@ AWX_USER="${AWX_USER:-admin}"
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_CACERTS_INVENTORY:-WAS AIX cacerts}"
 INVENTORY_FILE="inventories/cacerts/hosts.yml"
-MACHINE_CRED="${AWX_CACERTS_MACHINE_CRED:-${AWX_MACHINE_CRED:-ServeurAIX (ansible)}}"
-VAULT_CRED="${AWX_CACERTS_VAULT_CRED:-WAS cacerts vault}"
 EE_TEMPLATE="${AWX_EE_TEMPLATE:-WAS AIX - 2. Fix packs: Installation Manager}"
 CACERTS_JT="WAS AIX - cacerts: update"
 SCHEDULE_GROUP="${AWX_CACERTS_SCHEDULE_GROUP:-}"
@@ -118,10 +117,6 @@ api GET /ping/ >/dev/null || die "cannot reach $API"
 ORG_ID="$(api GET "/organizations/" | py 'import sys,json;print(json.load(sys.stdin)["results"][0]["id"])')"
 PROJECT_ID="$(id_of projects "$PROJECT")"
 [ -n "$PROJECT_ID" ] || die "no project \"$PROJECT\""
-MACHINE_CRED_ID="$(id_of credentials "$MACHINE_CRED")"
-[ -n "$MACHINE_CRED_ID" ] || die "no credential \"$MACHINE_CRED\""
-VAULT_CRED_ID="$(id_of credentials "$VAULT_CRED")"
-[ -n "$VAULT_CRED_ID" ] || die "no credential \"$VAULT_CRED\": the vault.yml files of $INVENTORY_FILE hold cacerts_storepass"
 EE_ID=""
 EE_JT_ID="$(id_of job_templates "$EE_TEMPLATE")"
 if [ -n "$EE_JT_ID" ]; then
@@ -156,30 +151,9 @@ if sys.argv[5]:
 print(json.dumps(b))' "$INVENTORY" "$INV_ID" "$PROJECT_ID" "$INVENTORY_FILE" "$EE_ID" > "$BODY"
 upsert inventory_sources "$INVENTORY from project" >/dev/null
 
-# The source reads group_vars beside hosts.yml, vault.yml included: the
-# import needs the Vault credential too.
-SRC_ID="$(id_of inventory_sources "$INVENTORY from project")"
-api POST "/inventory_sources/$SRC_ID/credentials/" -d "{\"id\": $VAULT_CRED_ID}" >/dev/null || true
-
 # ---------------------------------------------------------------------------
 say "Job template"
 # ---------------------------------------------------------------------------
-# Attach a credential, then read the template's credentials back: AWX answers a
-# refused attach with a JSON body, not an HTTP failure curl would see. Without
-# its Machine credential a job connects as the execution environment's own
-# account - "ssh root@<host>: Permission denied" - so a missing one stops the
-# script, with AWX's reason.
-attach_cred() {
-    local jt="$1" cred="$2" answer
-    [ -n "$cred" ] || return 0
-    answer="$(api POST "/job_templates/$jt/credentials/" -d "{\"id\": $cred}")" || true
-    if ! api GET "/job_templates/$jt/credentials/?page_size=200" | py 'import sys,json
-sys.exit(0 if any(str(c["id"]) == sys.argv[1] for c in json.load(sys.stdin).get("results", [])) else 1)' "$cred"; then
-        printf '   FAIL  credential %s not attached to template %s - AWX said: %s\n' \
-            "$cred" "$jt" "${answer:0:400}" >&2
-        return 1
-    fi
-}
 # spec: a form file, or several joined by "+" - their questions merged, in
 # that order, under the first one's name. A name without a directory is one of
 # surveys/.
@@ -204,16 +178,13 @@ name, playbook, inv, proj, ee = sys.argv[1:6]
 b = {"name": name, "job_type": "run", "inventory": int(inv), "project": int(proj),
      "playbook": playbook, "become_enabled": True, "verbosity": 1, "timeout": 7200,
      "ask_job_type_on_launch": True, "ask_variables_on_launch": True,
-     "ask_limit_on_launch": True,
+     "ask_limit_on_launch": True, "ask_credential_on_launch": True,
      "description": "WebSphere cacerts: built on the group primary host, deployed host by host with rollback."}
 if ee:
     b["execution_environment"] = int(ee)
 print(json.dumps(b))' "$CACERTS_JT" "$COL/traditional_cacerts_update.yml" "$INV_ID" "$PROJECT_ID" "$EE_ID" > "$BODY"
 JT_ID="$(upsert job_templates "$CACERTS_JT")"
-attach_cred "$JT_ID" "$MACHINE_CRED_ID" || die "$CACERTS_JT has no Machine credential: its jobs would ssh as root"
-attach_cred "$JT_ID" "$VAULT_CRED_ID" || die "$CACERTS_JT has no Vault credential: cacerts_storepass cannot be read"
-ok "$CACERTS_JT: credentials $(api GET "/job_templates/$JT_ID/credentials/" | py 'import sys,json
-print(", ".join(c["name"] for c in json.load(sys.stdin).get("results", [])))')"
+note "$CACERTS_JT: credentials asked at launch - Machine, and Vault for cacerts_storepass"
 
 # The groups of the inventory, read from hosts.yml, become the choices of
 # "Inventory group". Without PyYAML the question stays a free text.

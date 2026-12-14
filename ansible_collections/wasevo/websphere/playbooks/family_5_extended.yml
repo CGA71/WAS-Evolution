@@ -31,5 +31,5 @@
 - name: The dynamic cache service and servlet caching of every server
   import_playbook: traditional_dynamic_cache.yml
 
-- name: The log and trace mode of every server
-  import_playbook: traditional_logging.yml
+- name: Every log setting of the servers and node agents, by scope
+  import_playbook: traditional_log_management.yml
