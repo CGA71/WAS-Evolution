@@ -395,20 +395,24 @@ more to recover than a refused playbook.
 
 ## 15. CI: validation, build and deploy on the AIX server
 
-No Kubernetes anywhere in the pipeline. [`.gitlab-ci.yml`](.gitlab-ci.yml) has three stages, in the order a WAS installation on a physical AIX server can go wrong, after the one that builds its image:
+**No internet, ever.** A pipeline downloads nothing. Every tool the jobs use is in the repository, under [`ci/offline/`](ci/offline/README.md): the Python packages (ansible-core 2.15 — the Ansible AWX runs, so the checks judge the code with the same version — ansible-lint 24.12, the last release that accepts it, yamllint, PyYAML, dulwich, merge3 and their dependencies, as wheels for Python 3.11 on linux/amd64), the collections the roles call (tarballs), Node for the portal tests. Each job checks them against `ci/offline/SHA256SUMS`, then installs them in its container from there — `pip --no-index`, `ansible-galaxy collection install --offline`, Node unpacked by Python. The only image is the base every job starts from, `CI_BASE_IMAGE` (`python:3.11-slim`, Docker, linux/amd64), taken with `pull_policy: if-not-present` from the runner's cache or a local registry — the runner must allow that policy (`pull_policy = ["if-not-present"]` in its `config.toml`). Refreshing `ci/offline` is a workstation step, [`ci/offline/refresh.sh`](ci/offline/refresh.sh), never a job. The targets are AIX servers (AIX 7.3): nothing tests the Linux container the jobs run in.
+
+[`.gitlab-ci.yml`](.gitlab-ci.yml) has three stages, in the order a WAS installation on a physical AIX server can go wrong:
 
 | Stage | Jobs | What it proves |
 |---|---|---|
-| **image** | `ci-image` *(when needed)* | Builds [`ci/image/Dockerfile`](ci/image/Dockerfile) with kaniko and pushes it to the project's registry as `$CI_IMAGE`: ansible-core, ansible-lint, yamllint, PyYAML, git, ssh and the collections of `collections/requirements.yml`. Runs only when the Dockerfile or `requirements.yml` changes, or with `BUILD_CI_IMAGE=1` |
-| **validation** | `yamllint`, `ansible-lint`, `syntax`, `model-matrix`, `pilot-render`, `stub-unit`, `portal-unit` | The static gates, with no server: the model refuses invalid product × JDK pairs and production without acknowledgement, the whole traditional chain works against a fake cell, the portal logic holds |
+| **validation** | `checks` | Every static check, **one job**, [`ci/check-all.sh`](ci/check-all.sh): `yamllint`, `ansible-lint` (advisory), `syntax` (one line per playbook; a playbook without a line is named), `jvm-batch`, `model-matrix`, `pilot-render`, `stub-unit`, `portal-unit`. Each step runs even when an earlier one failed, its log in `check-logs/`; the job ends with a table of all of them and fails when one did. `bash ci/check-all.sh syntax stub-unit` runs some |
+| | `git:tag` | On a tag: `vX.Y.Z`, the version `galaxy.yml` declares, a commit of the default branch, above every other version |
+| | `git:merge` | The branch merged into its target, computed in memory: blocking in a merge request pipeline, advisory on a branch push (into the default branch). Fails on a conflict, naming the files, and on two histories with no common commit |
+| | `git:retrofit` | On the default branch: it merged into **every other branch**, each computed in memory — up to date, fast-forward, clean, or the job fails naming the branch and its conflicting files. `RETROFIT_SKIP` (a regular expression) leaves branches out |
 | | `aix:mount` | On ServeurAIX, read-only: the **binaries mount point** is a mount point, of the declared type, readable, and carries the Installation Manager archive and a WAS repository |
 | | `aix:preflight` | The forge preflight on ServeurAIX: AIX filesets (`lslpp`), the AIX Toolbox commands on the default `PATH`, free space |
 | **build** | `aix:install` | Installation Manager, its fix pack pass, WAS, WAS's fix pack pass — read from the mount. Then the four **replayed**: every replay must report `changed=0` (`ci/assert-idempotent.sh`) |
 | **deploy** | `aix:cell` *(manual)* | A check run of the profiles, then the deployment manager and the federated node, the cluster, its members, started — and replayed, `changed=0` again. The administrative password must appear in no log |
 
-**No job downloads anything.** Every Python job runs in `$CI_IMAGE` (`$CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG`): no `pip install`, no `apt-get`, no `ansible-galaxy collection install`, and `ansible-lint --offline`. Only `ci-image` reaches pypi.org and galaxy.ansible.com, and only when what the image holds changes; bump `CI_IMAGE_TAG` in the same commit. The project's Container Registry must be enabled (Settings > General > Visibility). To run from another image — an internal registry, AWX's Execution Environment with ansible-lint and yamllint added — set `CI_IMAGE` in the CI/CD variables; behind the TLS-intercepting proxy, `CI_IMAGE_GALAXY_OPTS` (set to `--ignore-certs` in `.gitlab-ci.yml`) goes to ansible-galaxy in the build, and `CI_IMAGE_KANIKO_OPTS` takes `--skip-tls-verify-pull` or `--registry-certificate` should kaniko refuse a certificate.
+The git jobs ([`ci/gitcheck.py`](ci/gitcheck.py)) use dulwich and merge3, pure Python — the base image has no `git`. They read the branches and tags from the GitLab server the checkout came from, with the job's token, compute the merges on the objects and push nothing: the result is a report. One pipeline per push (`workflow:`): a merge request pipeline when the branch has an open merge request, a branch pipeline otherwise, and tag pipelines.
 
-The server jobs reach ServeurAIX over SSH from that image with `inventories/aix`. They are **skipped, not failed**, when `AIX_SSH_PRIVATE_KEY` is absent, so a fork still gets the static gates. Build and deploy run on the default branch only, one pipeline at a time (`resource_group: serveur-aix`): two pipelines installing on one server would contend for Installation Manager's lock.
+The server jobs reach ServeurAIX over SSH with `inventories/aix`, from `AIX_JOB_IMAGE`: the base image plus an ssh client, which `python:3.11-slim` does not have — a local image; without ssh the job stops and says so. They are **skipped, not failed**, when `AIX_SSH_PRIVATE_KEY` is absent, so a fork still gets the static gates. Build and deploy run on the default branch only, one pipeline at a time (`resource_group: serveur-aix`): two pipelines installing on one server would contend for Installation Manager's lock.
 
 CI/CD variables, none of them in the repository:
 
@@ -416,6 +420,8 @@ CI/CD variables, none of them in the repository:
 |---|---|
 | `AIX_SSH_PRIVATE_KEY` | File. The key of the WAS account on ServeurAIX |
 | `AIX_SSH_KNOWN_HOSTS` | ServeurAIX's host key line. Without it the key is taken on first use, and the job says so |
+| `AIX_JOB_IMAGE` | The image of the ServeurAIX jobs: the base image plus an ssh client, local |
+| `RETROFIT_SKIP` | Optional regular expression: the branches `git:retrofit` leaves out (e.g. `^archive/`) |
 | `WAS_ENVIRONMENT` | The environment code ServeurAIX is built as — what the AWX survey asks: a family, alone or with an instance (`DEV01`, `VAL02`…). No default |
 | `WAS_ADMIN_USER`, `WAS_ADMIN_PASSWORD` | The WAS console administrator. Masked; written to a `0600` vars file in a directory made by Python's `tempfile.mkdtemp`, never to a command line |
 
@@ -524,7 +530,7 @@ For each product of the component, the job reads the version installed — `<hom
 
 The deployment manager, IHS and JVM batch fix pack jobs (section 26) use the environment's response files below instead.
 
-**The come back — undoing a fix pack.** The job **WAS AIX - Fix pack: come back** ([`traditional_fixpack_rollback.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_rollback.yml), form [`fixpack-rollback.json`](ci/awx/surveys/fixpack-rollback.json), declared by [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) brings `was`, `sdk`, `was-sdk`, `ihs`, `plg` or `ihs-plg` back to the level they were at: the same role, `was_fixpack`, with `fixpack_action: rollback`. The form asks the component and the level to come back to, only for the products chosen (the others are left empty); the homes are the inventory's. For each product the job reads the version installed and, when the one asked is **older**, finds its full package name in its repository on the share, renders a response file with a `<rollback>` instead of an `<install>` and runs `imcl input`: Installation Manager restores the files it kept at the update, the repository serving when it kept none. A version newer than the one installed is refused (that is the fix pack), and the fix pack job now refuses an older one, naming the come back. Like the fix pack, it stops nothing and refuses while a java or httpd of a home to roll back runs: stop the JVMs, the node agent, the deployment manager or IHS first, start them after. Afterwards the versions are read again and must be the ones asked. Installation Manager itself is never rolled back: a newer Installation Manager runs the older packages.
+**The come back — undoing a fix pack.** The job **WAS AIX - Fix pack: come back** ([`traditional_fixpack_rollback.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_rollback.yml), form [`fixpack-rollback.json`](ci/awx/surveys/fixpack-rollback.json), declared by [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) brings `was`, `sdk`, `was-sdk`, `ihs`, `plg` or `ihs-plg` back to the level they were at: the same role, `was_fixpack`, with `fixpack_action: rollback`. The form asks the component and the level to come back to, only for the products chosen (the others are left empty); the homes are the inventory's. For each product the job reads the version installed and, when the one asked is **older**, finds its full package name in its repository on the share, renders a response file with a `<rollback>` instead of an `<install>` and runs `imcl input`: Installation Manager restores the files it kept at the update, the repository serving when it kept none. A version newer than the one installed is refused (that is the fix pack), and the fix pack job now refuses an older one, naming the come back. Like the fix pack, it stops nothing and refuses while a java or httpd of a home to roll back runs: stop the JVMs, the node agent, the deployment manager or IHS first, start them after. Afterwards the versions are read again and must be the ones asked. Installation Manager itself is never rolled back: a newer Installation Manager runs the older packages. **The account:** like the fix pack, every task runs through `sudo su - was`, never root (imcl as root reads another registry). The job's first task prints the account it runs as and stops the job, before any imcl, when it is not the WAS account: an `ansible_become_user` or `wasevo_become_as` set in the AWX inventory, the template or the launch is then named as the cause. A job that fails on `ssh root@<host>: Permission denied` is another matter: it connected as root because it was launched without a Machine credential, the execution environment's account being used instead. The `apply-*.sh` scripts attach no credential: every template asks for them at launch, and the Machine credential must be chosen there.
 
 ```sh
 ansible-playbook $E $COL/traditional_fixpack_rollback.yml -e fixpack_component=was-sdk     -e fixpack_was_version=9.0.5.27 -e fixpack_sdk_version=8.0.8.60
@@ -1515,14 +1521,17 @@ refused deletion, and the applications are named.
 AWX is **hosted elsewhere** — this repository no longer installs it, and nothing in it needs Kubernetes. The scripts in [`ci/awx/`](ci/awx/README.md) declare what AWX holds through its API, from any host that reaches it:
 
 ```sh
-export AWX_API=https://<awx>/api/v2
-export AWX_TOKEN_FILE=~/.awx-token        # optional: a personal access token
+# asked first: the AWX instance (from ci/awx/awx-instances.properties), the AD account, its password
+export AWX_TOKEN_FILE=~/.awx-token        # optional: a personal access token instead of the password
 
+bash ci/awx/apply-all.sh                  # phases: install (every script below, cacerts included), cell, cacerts, fixpack, applications, export, import, transfer
 bash ci/awx/apply-cell-workflow.sh        # inventory "WAS AIX", templates 0-8, the workflow, the survey
 bash ci/awx/apply-templates.sh            # the configuration templates 9-23, appended to it
 ```
 
-**Authentication.** A personal access token (AWX: User > Tokens), in a file named by `AWX_TOKEN_FILE`, is preferred: revocable, scoped, and no password typed. It is sent as `Authorization: Bearer` from a `0600` header file. Without it, `AWX_USER`'s password (`admin` by default) is typed at the prompt and written to a `0600` netrc. Either way the secret never reaches a command line, and the temporary directory is made by Python's `tempfile.mkdtemp` and removed on exit.
+**Which AWX, as whom.** There are several AWX instances, each deploying some environments; [`ci/awx/awx-instances.properties`](ci/awx/awx-instances.properties) lists them (`exp` preprod and prod, `fab` dev and val, `tst` test), one `<name>.url` and `<name>.serves` each. Every script asks the instance from that list, then the AD account (`AWX_USER`), then its password; `AWX_INSTANCE` and `AWX_USER` answer in advance, `AWX_API` targets an unlisted AWX. A script run by another asks nothing again — `apply-all.sh` runs them all, in the order of [`ci/awx/install.md`](ci/awx/install.md), with the password typed once and checked before the first step; the first failure stops it and prints the `--from` that resumes. Its phases: `install` (everything, cacerts included, prerequisites and forms checked first), `cell`, `cacerts`, `fixpack`, `applications`, and `export` / `import` / `transfer` through `awx-transfer.py` (an import is always dry-run first, then confirmed). How the scripts, the JSON forms (surveys) and `awx-transfer.py` work: [`docs/awx-scripts.md`](docs/awx-scripts.md). Adding or changing an AWX is an edit of the properties file only.
+
+**Authentication.** A personal access token (AWX: User > Tokens), in a file named by `AWX_TOKEN_FILE`, is preferred: revocable, scoped, and no password typed. It is sent as `Authorization: Bearer` from a `0600` header file. Without it, the AD account's password is typed at the prompt and written to a `0600` netrc. Either way the secret never reaches a command line, and the temporary directory is made by Python's `tempfile.mkdtemp` and removed on exit.
 
 **Network.** Every call is `curl -sS -k --noproxy '*'`: AWX is reached directly — through the site's HTTP proxy the API answers **504 Gateway Timeout** — and its certificate, usually from an internal authority, is accepted unverified. Set `AWX_CA_FILE` to that authority's certificate to verify it instead of `-k`.
 
@@ -1558,11 +1567,11 @@ The WAS administrator reaches a playbook through a **credential type** that inje
 
 ### Versions: AWX runs a tag
 
-Git versions the code; the CI says whether a commit is sound; AWX runs one. Pointed at `main`, AWX would run whatever was pushed last, green pipeline or not, and nobody could say which code built which environment. So it runs a tag:
+Git versions the code; the CI says whether a commit is sound; AWX runs one. Pointed at a branch, AWX would run whatever was pushed last, green pipeline or not, and nobody could say which code built which environment. So it runs a tag:
 
-1. Push to `main`; wait for the pipeline to be green.
-2. `bash ci/release.sh 0.2.0` — writes `0.2.0` into `galaxy.yml`, commits it, tags `v0.2.0`, pushes `main` and the tag together. It refuses a dirty tree, a `main` that differs from the remote, an existing tag, a version going down.
-3. The tag pipeline runs the static gates and `release-version`, which refuses a tag that is not `vX.Y.Z`, that disagrees with `galaxy.yml`, or that is not on `main`.
+1. Merge into the default branch (`master` on this GitLab); wait for its pipeline to be green.
+2. `bash ci/release.sh 0.2.0` — writes `0.2.0` into `galaxy.yml`, commits it, tags `v0.2.0`, pushes the default branch and the tag together. It reads the default branch from the remote (`DEFAULT_BRANCH` overrides it) and refuses another branch, a dirty tree, a default branch that differs from the remote, an existing tag, a version going down.
+3. The tag pipeline runs `checks` and `git:tag`, which refuses a tag that is not `vX.Y.Z`, that disagrees with `galaxy.yml`, that is not on the default branch, or that is not above every other version.
 4. `bash ci/awx/promote.sh v0.2.0` — the project "WAS Evolution" now runs `v0.2.0`. If AWX cannot check the tag out, the previous value is put back. A rollback is `promote.sh` with the previous tag.
 
 Protect the `v*` tags in GitLab (Settings > Repository > Protected tags) so only maintainers publish a version.
@@ -1790,7 +1799,29 @@ The job **WAS AIX - IHS: status, stop, start, restart** ([`traditional_ihs_contr
 
 Every instance is handled at once by the same control script as the fix pack's (one implementation of the stop, the kill and the start): `apachectl -k stop`, killed past `ihs_stop_timeout`, then `apachectl -k start`, which must leave a live pid. `restart` is stop then start, and starts nothing when the stop failed. `status` changes nothing, and check mode only reports. Environment `PROD` needs the confirmation question (`model_allow_production=true`) for anything but `status`. Run as `ihs_control_become_as` — root on this site.
 
-The CI jobs `jvm-batch` run both scripts against fakes: discovery and heap reading, the stop, the kill of a process that ignores it, the start, the node agent, the Apache instances.
+The `jvm-batch` step of the CI's `checks` job runs both scripts against fakes: discovery and heap reading, the stop, the kill of a process that ignores it, the start, the node agent, the Apache instances.
+
+## 27. The WebSphere cacerts: built once, deployed host by host
+
+The JDK truststore of WebSphere (`cacerts`) gets the site's trusted certificates back after every fix pack, which ships a vanilla one. The role [`was_cacerts`](ansible_collections/wasevo/websphere/roles/traditional/was_cacerts/defaults/main.yml) is carried over **unchanged** from the playbook it was validated in. Its tasks are the original ones, line for line.
+
+| Phase | Where | What |
+|---|---|---|
+| `build` | the group's primary host (`was_primary_host`), once | base = the active cacerts when this WAS level's historical backup exists, else the JDK's vanilla one; the certificates imported with IBM `keytool` (an alias already present is left alone), the whole store checked, then fetched into the execution environment with its SHA-256 |
+| `deploy` | every host of the group, **`serial: 1`** | same checksum: `ALREADY_COMPLIANT`, nothing touched. Otherwise: historical backup `cacerts-pre-was-<WAS version>` (made once), a per-job rollback copy, install, checksum and `keytool`. A failure after the copy restores the rollback copy, checks it and stops the job: the hosts after it are left as they were |
+
+**AWX** — job *WAS AIX - cacerts: update* ([`traditional_cacerts_update.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_cacerts_update.yml)), form ([`cacerts-update.json`](ci/awx/surveys/cacerts-update.json)): **Inventory group** (`target_env_group`), a list of the groups of `inventories/cacerts/hosts.yml` that the script reads, so a group that does not exist cannot be answered; **Deployment targets** (`deployment_targets`), hosts of that group separated by commas, empty for all of them (a list in the launch variables works as before). An AWX *Limit* must keep the primary host. [`ci/awx/apply-cacerts.sh`](ci/awx/apply-cacerts.sh) declares the inventory *WAS AIX cacerts* and the template. Like every template, it asks its credentials at launch: the Machine credential of the account that reaches those hosts, and the Vault credential that opens `cacerts_storepass`.
+
+Two optional links, each one variable when the scripts run:
+
+| Variable | Effect |
+|---|---|
+| `AWX_CACERTS_SCHEDULE_GROUP=<group>` (`apply-cacerts.sh`) | a weekly run on that group, Monday 06:00 Paris (`AWX_CACERTS_RRULE`): `ALREADY_COMPLIANT` when nothing drifted, the host put back otherwise |
+| `AWX_FIXPACK_CACERTS_GROUP=<group>` (`apply-fixpack.sh`) | the workflow *WAS AIX - Fix pack WAS by JVM batch* rebuilds that group's cacerts right after the WAS fix pack, JVMs still stopped: they start with the site's certificates instead of the vanilla store the fix pack shipped |
+
+**Inventory** — [`inventories/cacerts/`](inventories/cacerts/README.md): one group per environment, the production split in perimeters, each with its primary host and its own certificates on top of the common ones; the final list, the AIX Python and the empty default are declared once in `group_vars/all`. The certificate files sit in the role's `files/`, a file shared by several environments once (`SECTIGO/`). The migration from the original project, step by step: [`docs/migration-cacerts.md`](docs/migration-cacerts.md). Both are site data: they are not in the public copy. A certificate is added by dropping its file there and listing it, as `alias` + `src`, in the group's `cacerts_env_specific_certs`.
+
+**What changed in the integration, and only that.** The role is addressed as `wasevo.websphere.traditional.was_cacerts`. `target_env_group` has no default any more (it was a hardcoded environment), and a first play refuses a run without it, naming the inventory's groups. The play keeps the escalation it was validated with (`sudo -u was`) through play variables: otherwise the collection's `sudo su - was` (`playbooks/group_vars/all.yml`) would take over. `host_key_checking = False`, which the original `ansible.cfg` set, is now an inventory variable. Job type *Check* is selectable like on every template.
 
 ---
 
@@ -2166,20 +2197,24 @@ dans un état bien plus coûteux à récupérer qu'un playbook refusé.
 
 ## 15. CI : validation, build et deploy sur le serveur AIX
 
-Aucun Kubernetes dans le pipeline. [`.gitlab-ci.yml`](.gitlab-ci.yml) a trois étapes, dans l'ordre où une installation WAS sur un serveur AIX physique peut échouer, après celle qui construit son image :
+**Jamais d'internet.** Un pipeline ne télécharge rien. Tous les outils des jobs sont dans le dépôt, sous [`ci/offline/`](ci/offline/README.md) : les paquets Python (ansible-core 2.15 — l'Ansible qu'exécute AWX, pour que les contrôles jugent le code avec la même version — ansible-lint 24.12, dernière version qui l'accepte, yamllint, PyYAML, dulwich, merge3 et leurs dépendances, en wheels pour Python 3.11 sur linux/amd64), les collections appelées par les rôles (archives), Node pour les tests des portails. Chaque job les contrôle contre `ci/offline/SHA256SUMS`, puis les installe dans son conteneur depuis ce répertoire — `pip --no-index`, `ansible-galaxy collection install --offline`, Node décompressé par Python. La seule image est la base de départ de chaque job, `CI_BASE_IMAGE` (`python:3.11-slim`, Docker, linux/amd64), prise avec `pull_policy: if-not-present` dans le cache du runner ou dans un registre local — le runner doit autoriser cette politique (`pull_policy = ["if-not-present"]` dans son `config.toml`). Rafraîchir `ci/offline` est une étape de poste de travail, [`ci/offline/refresh.sh`](ci/offline/refresh.sh), jamais un job. Les cibles sont des serveurs AIX (AIX 7.3) : rien ne teste le conteneur Linux dans lequel tournent les jobs.
+
+[`.gitlab-ci.yml`](.gitlab-ci.yml) a trois étapes, dans l'ordre où une installation WAS sur un serveur AIX physique peut échouer :
 
 | Étape | Jobs | Ce qu'elle prouve |
 |---|---|---|
-| **image** | `ci-image` *(si besoin)* | Construit [`ci/image/Dockerfile`](ci/image/Dockerfile) avec kaniko et la pousse dans le registre du projet sous `$CI_IMAGE` : ansible-core, ansible-lint, yamllint, PyYAML, git, ssh et les collections de `collections/requirements.yml`. Ne tourne que si le Dockerfile ou `requirements.yml` change, ou avec `BUILD_CI_IMAGE=1` |
-| **validation** | `yamllint`, `ansible-lint`, `syntax`, `model-matrix`, `pilot-render`, `stub-unit`, `portal-unit` | Les contrôles statiques, sans serveur : le modèle refuse les couples produit × JDK invalides et la production non acquittée, toute la chaîne traditionnelle fonctionne contre une fausse cellule, la logique du portail tient |
+| **validation** | `checks` | Tous les contrôles statiques, **un seul job**, [`ci/check-all.sh`](ci/check-all.sh) : `yamllint`, `ansible-lint` (indicatif), `syntax` (une ligne par playbook ; un playbook sans ligne est nommé), `jvm-batch`, `model-matrix`, `pilot-render`, `stub-unit`, `portal-unit`. Chaque étape s'exécute même si une précédente a échoué, son log dans `check-logs/` ; le job finit par un tableau de toutes et échoue si l'une a échoué. `bash ci/check-all.sh syntax stub-unit` en lance certaines |
+| | `git:tag` | Sur un tag : `vX.Y.Z`, la version que déclare `galaxy.yml`, un commit de la branche par défaut, au-dessus de toutes les autres versions |
+| | `git:merge` | La branche fusionnée dans sa cible, calculée en mémoire : bloquant dans un pipeline de merge request, indicatif sur un push de branche (vers la branche par défaut). Échoue sur un conflit, en nommant les fichiers, et sur deux historiques sans commit commun |
+| | `git:retrofit` | Sur la branche par défaut : sa fusion dans **chacune des autres branches**, calculée en mémoire — à jour, avance rapide, propre, ou le job échoue en nommant la branche et ses fichiers en conflit. `RETROFIT_SKIP` (expression régulière) écarte des branches |
 | | `aix:mount` | Sur ServeurAIX, en lecture seule : le **point de montage des binaires** est bien un point de montage, du type déclaré, lisible, et porte l'archive d'Installation Manager et un dépôt WAS |
 | | `aix:preflight` | Le preflight de la forge sur ServeurAIX : filesets AIX (`lslpp`), commandes de l'AIX Toolbox dans le `PATH` par défaut, espace libre |
 | **build** | `aix:install` | Installation Manager, sa passe de fix packs, WAS, la passe de fix packs de WAS — lus sur le montage. Puis les quatre **rejoués** : chaque rejeu doit rapporter `changed=0` (`ci/assert-idempotent.sh`) |
 | **deploy** | `aix:cell` *(manuel)* | Un run en check des profils, puis le gestionnaire de déploiement et le nœud fédéré, le cluster, ses membres, démarrés — et rejoués, `changed=0` encore. Le mot de passe d'administration ne doit apparaître dans aucun log |
 
-**Aucun job ne télécharge plus rien.** Chaque job Python tourne dans `$CI_IMAGE` (`$CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG`) : ni `pip install`, ni `apt-get`, ni `ansible-galaxy collection install`, et `ansible-lint --offline`. Seul `ci-image` va sur pypi.org et galaxy.ansible.com, et seulement quand le contenu de l'image change ; incrémenter `CI_IMAGE_TAG` dans le même commit. Le Container Registry du projet doit être activé (Settings > General > Visibility). Pour utiliser une autre image — un registre interne, l'Execution Environment d'AWX complété d'ansible-lint et yamllint — définir `CI_IMAGE` dans les variables CI/CD ; derrière le proxy qui intercepte le TLS, `CI_IMAGE_GALAXY_OPTS` (à `--ignore-certs` dans `.gitlab-ci.yml`) est passé à ansible-galaxy pendant la construction, et `CI_IMAGE_KANIKO_OPTS` accepte `--skip-tls-verify-pull` ou `--registry-certificate` si kaniko refuse un certificat.
+Les jobs git ([`ci/gitcheck.py`](ci/gitcheck.py)) utilisent dulwich et merge3, en pur Python — l'image de base n'a pas `git`. Ils lisent les branches et les tags sur le serveur GitLab d'où vient le checkout, avec le jeton du job, calculent les fusions sur les objets et ne poussent rien : le résultat est un rapport. Un pipeline par push (`workflow:`) : un pipeline de merge request quand la branche en a une ouverte, un pipeline de branche sinon, et les pipelines de tag.
 
-Les jobs serveur joignent ServeurAIX en SSH depuis cette image, avec `inventories/aix`. Ils sont **sautés, pas en échec**, quand `AIX_SSH_PRIVATE_KEY` est absente : un fork garde les contrôles statiques. Build et deploy ne tournent que sur la branche par défaut, un pipeline à la fois (`resource_group: serveur-aix`) : deux pipelines installant sur un même serveur se disputeraient le verrou d'Installation Manager.
+Les jobs serveur joignent ServeurAIX en SSH avec `inventories/aix`, depuis `AIX_JOB_IMAGE` : l'image de base plus un client ssh, que `python:3.11-slim` n'a pas — une image locale ; sans ssh, le job s'arrête et le dit. Ils sont **sautés, pas en échec**, quand `AIX_SSH_PRIVATE_KEY` est absente : un fork garde les contrôles statiques. Build et deploy ne tournent que sur la branche par défaut, un pipeline à la fois (`resource_group: serveur-aix`) : deux pipelines installant sur un même serveur se disputeraient le verrou d'Installation Manager.
 
 Variables CI/CD, aucune dans le dépôt :
 
@@ -2187,6 +2222,8 @@ Variables CI/CD, aucune dans le dépôt :
 |---|---|
 | `AIX_SSH_PRIVATE_KEY` | Fichier. La clé du compte WAS sur ServeurAIX |
 | `AIX_SSH_KNOWN_HOSTS` | La ligne de clé d'hôte de ServeurAIX. Sans elle, la clé est acceptée au premier contact, et le job le signale |
+| `AIX_JOB_IMAGE` | L'image des jobs ServeurAIX : l'image de base plus un client ssh, locale |
+| `RETROFIT_SKIP` | Expression régulière optionnelle : les branches que `git:retrofit` écarte (ex. `^archive/`) |
 | `WAS_ENVIRONMENT` | Le code d'environnement sous lequel ServeurAIX est construit — ce que demande le survey AWX : une famille, seule ou avec une instance (`DEV01`, `VAL02`…). Aucun défaut |
 | `WAS_ADMIN_USER`, `WAS_ADMIN_PASSWORD` | L'administrateur de la console WAS. Masquées ; écrites dans un fichier de variables `0600`, dans un répertoire créé par `tempfile.mkdtemp` de Python, jamais sur une ligne de commande |
 
@@ -2295,7 +2332,7 @@ Pour chaque produit du composant, le job lit la version installée — `<home>/b
 
 Les jobs de fix pack du gestionnaire de déploiement, d'IHS et par lot de JVM (section 26) utilisent à la place les fichiers réponse par environnement ci-dessous.
 
-**Le retour arrière (come back) — défaire un fix pack.** Le job **WAS AIX - Fix pack: come back** ([`traditional_fixpack_rollback.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_rollback.yml), formulaire [`fixpack-rollback.json`](ci/awx/surveys/fixpack-rollback.json), déclaré par [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) ramène `was`, `sdk`, `was-sdk`, `ihs`, `plg` ou `ihs-plg` au niveau où ils étaient : le même rôle, `was_fixpack`, avec `fixpack_action: rollback`. Le formulaire demande le composant et le niveau à retrouver, seulement pour les produits choisis (les autres restent vides) ; les homes sont ceux de l'inventaire. Pour chaque produit, le job lit la version installée et, quand celle demandée est **plus ancienne**, trouve le nom complet de son package dans son dépôt sur le partage, génère un fichier réponse avec un `<rollback>` au lieu d'un `<install>` et lance `imcl input` : Installation Manager restaure les fichiers qu'il a gardés lors de la mise à jour, le dépôt servant s'il n'en a gardé aucun. Une version plus récente que celle installée est refusée (c'est le fix pack), et le job de fix pack refuse désormais une version plus ancienne en renvoyant vers le come back. Comme le fix pack, il n'arrête rien et refuse tant qu'un java ou un httpd d'un home à ramener tourne : arrêter d'abord les JVM, le node agent, le gestionnaire de déploiement ou IHS, les redémarrer ensuite. Les versions sont relues à la fin et doivent être celles demandées. Installation Manager lui-même n'est jamais ramené en arrière : un Installation Manager plus récent fait tourner les packages plus anciens.
+**Le retour arrière (come back) — défaire un fix pack.** Le job **WAS AIX - Fix pack: come back** ([`traditional_fixpack_rollback.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_fixpack_rollback.yml), formulaire [`fixpack-rollback.json`](ci/awx/surveys/fixpack-rollback.json), déclaré par [`apply-fixpack.sh`](ci/awx/apply-fixpack.sh)) ramène `was`, `sdk`, `was-sdk`, `ihs`, `plg` ou `ihs-plg` au niveau où ils étaient : le même rôle, `was_fixpack`, avec `fixpack_action: rollback`. Le formulaire demande le composant et le niveau à retrouver, seulement pour les produits choisis (les autres restent vides) ; les homes sont ceux de l'inventaire. Pour chaque produit, le job lit la version installée et, quand celle demandée est **plus ancienne**, trouve le nom complet de son package dans son dépôt sur le partage, génère un fichier réponse avec un `<rollback>` au lieu d'un `<install>` et lance `imcl input` : Installation Manager restaure les fichiers qu'il a gardés lors de la mise à jour, le dépôt servant s'il n'en a gardé aucun. Une version plus récente que celle installée est refusée (c'est le fix pack), et le job de fix pack refuse désormais une version plus ancienne en renvoyant vers le come back. Comme le fix pack, il n'arrête rien et refuse tant qu'un java ou un httpd d'un home à ramener tourne : arrêter d'abord les JVM, le node agent, le gestionnaire de déploiement ou IHS, les redémarrer ensuite. Les versions sont relues à la fin et doivent être celles demandées. Installation Manager lui-même n'est jamais ramené en arrière : un Installation Manager plus récent fait tourner les packages plus anciens. **Le compte :** comme le fix pack, chaque tâche passe par `sudo su - was`, jamais root (imcl lancé en root lit un autre registre). La première tâche du job affiche le compte utilisé et arrête le job, avant tout imcl, si ce n'est pas le compte WAS : un `ansible_become_user` ou un `wasevo_become_as` posé dans l'inventaire AWX, le template ou le lancement est alors désigné comme cause. Un job qui échoue sur `ssh root@<hôte>: Permission denied` est un autre problème : il s'est connecté en root parce qu'il a été lancé sans credential Machine, et c'est alors le compte de l'environnement d'exécution qui est utilisé. Les scripts `apply-*.sh` n'attachent aucune credential : chaque template les demande au lancement, et la credential Machine doit y être choisie.
 
 ```sh
 ansible-playbook $E $COL/traditional_fixpack_rollback.yml -e fixpack_component=was-sdk     -e fixpack_was_version=9.0.5.27 -e fixpack_sdk_version=8.0.8.60
@@ -3330,14 +3367,17 @@ comme `{clé=valeur, ...}`, la façon dont wsadmin imprime des `Properties` Java
 AWX est **hébergé ailleurs** — ce dépôt ne l'installe plus, et rien n'y demande Kubernetes. Les scripts de [`ci/awx/`](ci/awx/README.md) déclarent ce que contient AWX par son API, depuis n'importe quel hôte qui le joint :
 
 ```sh
-export AWX_API=https://<awx>/api/v2
-export AWX_TOKEN_FILE=~/.awx-token        # optionnel : un jeton d'accès personnel
+# demandés d'abord : l'instance AWX (depuis ci/awx/awx-instances.properties), le compte AD, son mot de passe
+export AWX_TOKEN_FILE=~/.awx-token        # optionnel : un jeton d'accès personnel à la place du mot de passe
 
+bash ci/awx/apply-all.sh                  # phases : install (tous les scripts ci-dessous, cacerts compris), cell, cacerts, fixpack, applications, export, import, transfer
 bash ci/awx/apply-cell-workflow.sh        # inventaire "WAS AIX", templates 0-8, le workflow, le survey
 bash ci/awx/apply-templates.sh            # les templates de configuration 9-23, ajoutés à sa suite
 ```
 
-**Authentification.** Un jeton d'accès personnel (AWX : Utilisateur > Tokens), dans un fichier désigné par `AWX_TOKEN_FILE`, est préférable : révocable, limité en portée, aucun mot de passe saisi. Il est envoyé en `Authorization: Bearer` depuis un fichier d'en-tête `0600`. Sans lui, le mot de passe de `AWX_USER` (`admin` par défaut) est saisi à l'invite et écrit dans un netrc `0600`. Dans les deux cas le secret n'atteint jamais une ligne de commande, et le répertoire temporaire est créé par `tempfile.mkdtemp` de Python et supprimé à la sortie.
+**Quel AWX, sous quel compte.** Il y a plusieurs instances AWX, chacune déployant certains environnements ; [`ci/awx/awx-instances.properties`](ci/awx/awx-instances.properties) les liste (`exp` preprod et prod, `fab` dev et val, `tst` test), un `<nom>.url` et un `<nom>.serves` chacune. Chaque script demande l'instance dans cette liste, puis le compte AD (`AWX_USER`), puis son mot de passe ; `AWX_INSTANCE` et `AWX_USER` répondent à l'avance, `AWX_API` vise un AWX non listé. Un script lancé par un autre ne redemande rien — `apply-all.sh` les lance tous, dans l'ordre de [`ci/awx/install.md`](ci/awx/install.md), le mot de passe saisi une fois et vérifié avant la première étape ; le premier échec l'arrête et affiche le `--from` qui reprend. Ses phases : `install` (tout, cacerts compris, prérequis et formulaires contrôlés d'abord), `cell`, `cacerts`, `fixpack`, `applications`, et `export` / `import` / `transfer` par `awx-transfer.py` (un import est toujours fait à blanc d'abord, puis confirmé). Fonctionnement des scripts, des formulaires JSON (surveys) et d'`awx-transfer.py` : [`docs/awx-scripts.md`](docs/awx-scripts.md). Ajouter ou changer un AWX, c'est modifier le seul fichier properties.
+
+**Authentification.** Un jeton d'accès personnel (AWX : Utilisateur > Tokens), dans un fichier désigné par `AWX_TOKEN_FILE`, est préférable : révocable, limité en portée, aucun mot de passe saisi. Il est envoyé en `Authorization: Bearer` depuis un fichier d'en-tête `0600`. Sans lui, le mot de passe du compte AD est saisi à l'invite et écrit dans un netrc `0600`. Dans les deux cas le secret n'atteint jamais une ligne de commande, et le répertoire temporaire est créé par `tempfile.mkdtemp` de Python et supprimé à la sortie.
 
 **Réseau.** Chaque appel est `curl -sS -k --noproxy '*'` : AWX est joint en direct — à travers le proxy HTTP du site, l'API répond **504 Gateway Timeout** — et son certificat, en général émis par une autorité interne, est accepté sans vérification. Renseigner `AWX_CA_FILE` avec le certificat de cette autorité pour le vérifier au lieu de `-k`.
 
@@ -3373,11 +3413,11 @@ L'administrateur WAS atteint un playbook par un **type de credential** qui injec
 
 ### Versions : AWX exécute un tag
 
-Git versionne le code ; la CI dit si un commit est sain ; AWX en exécute un. Pointé sur `main`, AWX exécuterait ce qui a été poussé en dernier, pipeline vert ou non, et personne ne pourrait dire quel code a construit quel environnement. Il exécute donc un tag :
+Git versionne le code ; la CI dit si un commit est sain ; AWX en exécute un. Pointé sur une branche, AWX exécuterait ce qui a été poussé en dernier, pipeline vert ou non, et personne ne pourrait dire quel code a construit quel environnement. Il exécute donc un tag :
 
-1. Pousser sur `main` ; attendre que le pipeline soit vert.
-2. `bash ci/release.sh 0.2.0` — écrit `0.2.0` dans `galaxy.yml`, le commite, pose le tag `v0.2.0`, pousse `main` et le tag ensemble. Il refuse un arbre modifié, un `main` différent du distant, un tag existant, une version qui descend.
-3. Le pipeline du tag exécute les contrôles statiques et `release-version`, qui refuse un tag qui n'est pas `vX.Y.Z`, qui ne correspond pas à `galaxy.yml`, ou qui n'est pas sur `main`.
+1. Fusionner dans la branche par défaut (`master` sur ce GitLab) ; attendre que son pipeline soit vert.
+2. `bash ci/release.sh 0.2.0` — écrit `0.2.0` dans `galaxy.yml`, le commite, pose le tag `v0.2.0`, pousse la branche par défaut et le tag ensemble. Il lit la branche par défaut sur le distant (`DEFAULT_BRANCH` la remplace) et refuse une autre branche, un arbre modifié, une branche par défaut différente du distant, un tag existant, une version qui descend.
+3. Le pipeline du tag exécute `checks` et `git:tag`, qui refuse un tag qui n'est pas `vX.Y.Z`, qui ne correspond pas à `galaxy.yml`, qui n'est pas sur la branche par défaut, ou qui n'est pas au-dessus de toutes les autres versions.
 4. `bash ci/awx/promote.sh v0.2.0` — le projet « WAS Evolution » exécute désormais `v0.2.0`. Si AWX ne peut pas récupérer le tag, la valeur précédente est remise. Un retour arrière, c'est `promote.sh` avec le tag précédent.
 
 Protéger les tags `v*` dans GitLab (Settings > Repository > Protected tags) pour que seuls les mainteneurs publient une version.
@@ -3606,4 +3646,26 @@ Le job **WAS AIX - IHS: status, stop, start, restart** ([`traditional_ihs_contro
 
 Toutes les instances sont traitées en même temps par le même script de contrôle que le fix pack (une seule implémentation de l'arrêt, du kill et du démarrage) : `apachectl -k stop`, tué passé `ihs_stop_timeout`, puis `apachectl -k start`, qui doit laisser un pid vivant. `restart` est un arrêt puis un démarrage, et ne démarre rien si l'arrêt a échoué. `status` ne change rien, et le mode check se contente de rapporter. L'environnement `PROD` exige la question de confirmation (`model_allow_production=true`) pour tout sauf `status`. Exécuté en tant que `ihs_control_become_as` — root sur ce site.
 
-Le job CI `jvm-batch` exécute les deux scripts contre des simulacres : découverte et lecture du heap, l'arrêt, le kill d'un processus qui l'ignore, le démarrage, le node agent, les instances Apache.
+L'étape `jvm-batch` du job CI `checks` exécute les deux scripts contre des simulacres : découverte et lecture du heap, l'arrêt, le kill d'un processus qui l'ignore, le démarrage, le node agent, les instances Apache.
+
+## 27. Le cacerts WebSphere : construit une fois, déployé hôte par hôte
+
+Le magasin de confiance du JDK de WebSphere (`cacerts`) doit retrouver les certificats du site après chaque fix pack, qui en livre un vierge. Le rôle [`was_cacerts`](ansible_collections/wasevo/websphere/roles/traditional/was_cacerts/defaults/main.yml) est repris **sans changement** du playbook dans lequel il a été validé. Ses tâches sont celles d'origine, ligne pour ligne.
+
+| Phase | Où | Quoi |
+|---|---|---|
+| `build` | l'hôte primaire du groupe (`was_primary_host`), une fois | base = le cacerts actif si le backup historique de ce niveau WAS existe, sinon celui du JDK ; certificats importés avec le `keytool` IBM (un alias déjà présent est laissé), magasin contrôlé, puis rapatrié dans l'environnement d'exécution avec son SHA-256 |
+| `deploy` | chaque hôte du groupe, **`serial: 1`** | même empreinte : `ALREADY_COMPLIANT`, rien n'est touché. Sinon : backup historique `cacerts-pre-was-<version WAS>` (créé une fois), copie de rollback propre au job, installation, empreinte et `keytool`. Un échec après la copie restaure la copie de rollback, la contrôle et arrête le job : les hôtes suivants restent tels quels |
+
+**AWX** — job *WAS AIX - cacerts: update* ([`traditional_cacerts_update.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_cacerts_update.yml)), formulaire ([`cacerts-update.json`](ci/awx/surveys/cacerts-update.json)) : **Inventory group** (`target_env_group`), une liste des groupes de `inventories/cacerts/hosts.yml` lue par le script, si bien qu'un groupe inexistant ne peut pas être répondu ; **Deployment targets** (`deployment_targets`), hôtes du groupe séparés par des virgules, vide pour tous (une liste dans les variables de lancement fonctionne comme avant). Un *Limit* AWX doit garder l'hôte primaire. [`ci/awx/apply-cacerts.sh`](ci/awx/apply-cacerts.sh) déclare l'inventaire *WAS AIX cacerts* et le template. Comme tous les templates, il demande ses credentials au lancement : la credential Machine du compte qui joint ces hôtes, et la credential Vault qui ouvre `cacerts_storepass`.
+
+Deux liens optionnels, chacun une variable au lancement des scripts :
+
+| Variable | Effet |
+|---|---|
+| `AWX_CACERTS_SCHEDULE_GROUP=<groupe>` (`apply-cacerts.sh`) | un passage hebdomadaire sur ce groupe, lundi 06:00 Paris (`AWX_CACERTS_RRULE`) : `ALREADY_COMPLIANT` si rien n'a dérivé, l'hôte remis en conformité sinon |
+| `AWX_FIXPACK_CACERTS_GROUP=<groupe>` (`apply-fixpack.sh`) | le workflow *WAS AIX - Fix pack WAS by JVM batch* reconstruit le cacerts de ce groupe juste après le fix pack WAS, JVM encore arrêtées : elles démarrent avec les certificats du site au lieu du magasin vierge livré par le fix pack |
+
+**Inventaire** — [`inventories/cacerts/`](inventories/cacerts/README.md) : un groupe par environnement, la production découpée en périmètres, chacun avec son hôte primaire et ses certificats propres en plus des communs ; la liste finale, le Python AIX et la valeur vide par défaut sont déclarés une fois dans `group_vars/all`. Les fichiers de certificats sont dans `files/` du rôle, un fichier partagé par plusieurs environnements une seule fois (`SECTIGO/`). La migration depuis le projet d'origine, pas à pas : [`docs/migration-cacerts.md`](docs/migration-cacerts.md). Les deux sont des données de site : ils sont absents de la copie publique. Un certificat s'ajoute en déposant son fichier puis en le listant, en `alias` + `src`, dans `cacerts_env_specific_certs` du groupe.
+
+**Ce que l'intégration a changé, et rien d'autre.** Le rôle s'appelle `wasevo.websphere.traditional.was_cacerts`. `target_env_group` n'a plus de valeur par défaut (c'était un environnement en dur) et un premier play refuse un lancement sans lui, en nommant les groupes de l'inventaire. Le play garde l'escalade avec laquelle il a été validé (`sudo -u was`) par des variables de play : sans elles, le `sudo su - was` de la collection (`playbooks/group_vars/all.yml`) prendrait le dessus. `host_key_checking = False`, que posait l'`ansible.cfg` d'origine, est devenu une variable d'inventaire. Le type de job *Check* est proposé comme sur tous les templates.

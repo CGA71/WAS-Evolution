@@ -20,8 +20,8 @@
 
 set -euo pipefail
 
-API="${AWX_API:-https://awx.example.internal/api/v2}"
-AWX_USER="${AWX_USER:-admin}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/awx-target.sh"   # API and AWX_USER: the AWX instance and the AD account, asked
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 
 say() { printf '\n== %s\n' "$*"; }
@@ -48,6 +48,10 @@ if [ -n "${AWX_TOKEN_FILE:-}" ]; then
     ( umask 077
       printf 'Authorization: Bearer %s\n' "$(tr -d ' \r\n' < "$AWX_TOKEN_FILE")" > "$WORKDIR/auth.header" )
     AUTH=(-H "@$WORKDIR/auth.header")
+elif [ -n "${AWX_NETRC_FILE:-}" ] && [ -s "$AWX_NETRC_FILE" ]; then
+    # a netrc written by a calling script (apply-all.sh): password typed once
+    NETRC="$AWX_NETRC_FILE"
+    AUTH=(--netrc-file "$NETRC")
 else
     IFS= read -rsp "AWX password for $AWX_USER: " _awx_pw </dev/tty \
         || die "could not read the AWX password from the terminal"

@@ -30,8 +30,8 @@
 
 set -euo pipefail
 
-API="${AWX_API:-https://awx.example.internal/api/v2}"
-AWX_USER="${AWX_USER:-admin}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/awx-target.sh"   # API and AWX_USER: the AWX instance and the AD account, asked
 ORGANIZATION="${AWX_ORGANIZATION:-Default}"
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_INVENTORY:-}"

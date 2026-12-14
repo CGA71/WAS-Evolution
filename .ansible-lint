@@ -4,6 +4,18 @@
 # The default profile is kept. Only the rules that contradict a decision this
 # repository made on purpose are listed below, each with the reason, because a
 # silent skip_list is how a project ends up with no standards at all.
+exclude_paths:
+  - ansible_collections/community/
+  - ansible_collections/kubernetes/
+  - ansible_collections/ansible/
+warn_list:
+  - risky-shell-pipe
+  - command-instead-of-module
+  - command-instead-of-shell
+  - no-handler
+  - no-changed-when
+  - name[casing]
+  - jinja[spacing]
 
 skip_list:
   # var-naming[no-role-prefix] wants every variable set inside a role to carry

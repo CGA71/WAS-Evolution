@@ -35,14 +35,21 @@
 #   6. the incident audit, a job: security auditing, logs, report by mail:
 #        WAS AIX - Incident audit and analysis         traditional_incident_audit.yml
 #
+# Optional, AWX_FIXPACK_CACERTS_GROUP=<group of inventories/cacerts>: the
+# workflow rebuilds the WebSphere cacerts of that group right after the WAS
+# fix pack, the JVMs still stopped - "WAS AIX - cacerts: update"
+# (apply-cacerts.sh, run first), on its own inventory. The fix pack ships a
+# vanilla cacerts; the JVMs then start with the site's certificates. Without
+# the variable the workflow is unchanged.
+#
 # The fix pack jobs and the workflow ask Environment and Server
 # (surveys/fixpack-target.json); the workflow also asks whether the shared
 # class cache is purged before the start (surveys/jvm-class-cache.json) -
 # done at the node agent start, everything being stopped then. Each stop and
 # start node of the workflow carries its own batch.
 #
-#   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-fixpack.sh          apply
-#   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-fixpack.sh --show   the workflow
+#   bash ci/awx/apply-fixpack.sh          apply
+#   bash ci/awx/apply-fixpack.sh --show   the workflow
 #
 # Run it after apply-cell-workflow.sh, which creates the inventory and the fix
 # pack template. The batch names are JVM_BATCHES below, the same as
@@ -53,8 +60,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-API="${AWX_API:-https://awx.example.internal/api/v2}"
-AWX_USER="${AWX_USER:-admin}"
+. "$HERE/awx-target.sh"   # API and AWX_USER: the AWX instance and the AD account, asked
 WORKFLOW="${AWX_BATCH_WORKFLOW:-WAS AIX - Fix pack WAS by JVM batch}"
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_CELL_INVENTORY:-WAS AIX}"
@@ -64,6 +70,8 @@ START_JT="WAS AIX - JVM start by batch"
 DMGR_JT="WAS AIX - Fix pack: deployment manager"
 IHS_JT="WAS AIX - Fix pack: IHS and plugin"
 ROLLBACK_JT="WAS AIX - Fix pack: come back"
+CACERTS_JT="WAS AIX - cacerts: update"
+CACERTS_GROUP="${AWX_FIXPACK_CACERTS_GROUP:-}"
 IHS_CONTROL_JT="WAS AIX - IHS: status, stop, start, restart"
 INCIDENT_JT="WAS AIX - Incident audit and analysis"
 JVM_BATCHES=(512 1024 1536 2048)
@@ -265,6 +273,12 @@ for b in "${JVM_BATCHES[@]}"; do
 done
 CHAIN+=("$(add_node "$STOP_ID" "stop-nodeagent" '{"jvm_batch": "NODEAGENT"}')")
 CHAIN+=("$(add_node "$FIXPACK_ID" "fixpack-was" '{"imcl_selected_components": ["WAS"]}')")
+if [ -n "$CACERTS_GROUP" ]; then
+    CACERTS_ID="$(id_of job_templates "$CACERTS_JT")"
+    [ -n "$CACERTS_ID" ] || die "no template \"$CACERTS_JT\" - run apply-cacerts.sh first"
+    CHAIN+=("$(add_node "$CACERTS_ID" "cacerts" \
+        "$(py 'import json,sys;print(json.dumps({"target_env_group": sys.argv[1], "deployment_targets": ""}))' "$CACERTS_GROUP")")")
+fi
 CHAIN+=("$(add_node "$START_ID" "start-nodeagent" '{"jvm_batch": "NODEAGENT"}')")
 for b in "${JVM_BATCHES[@]}"; do
     CHAIN+=("$(add_node "$START_ID" "start-$b" "{\"jvm_batch\": \"$b\"}")")
@@ -277,7 +291,7 @@ for node in "${CHAIN[@]}"; do
     fi
     prev="$node"
 done
-ok "${#CHAIN[@]} nodes: stop ${JVM_BATCHES[*]} NODEAGENT -> fix pack WAS -> start NODEAGENT ${JVM_BATCHES[*]}"
+ok "${#CHAIN[@]} nodes: stop ${JVM_BATCHES[*]} NODEAGENT -> fix pack WAS${CACERTS_GROUP:+ -> cacerts $CACERTS_GROUP} -> start NODEAGENT ${JVM_BATCHES[*]}"
 
 say "Done"
 printf '   Launch it in AWX:\n     %s\n' \

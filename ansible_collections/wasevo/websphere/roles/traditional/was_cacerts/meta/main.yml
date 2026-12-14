@@ -1,0 +1,16 @@
+---
+galaxy_info:
+  role_name: traditional_was_cacerts
+  author: neo
+  description: >-
+    Build the WebSphere cacerts once on a primary AIX host (the fix pack's
+    cacerts plus the site's trusted certificates, keytool-checked), then deploy
+    it host by host, with a historical backup per fix pack level and a
+    per-job rollback.
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+  platforms:
+    - name: AIX
+      versions:
+        - all
+dependencies: []

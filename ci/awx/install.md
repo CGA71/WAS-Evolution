@@ -30,12 +30,33 @@ autre branche fait échouer l'étape 4 avec
 ## 2. Connexion à AWX
 
 ```sh
-export AWX_API=https://<awx>/api/v2
-export AWX_TOKEN_FILE=~/.awx-token     # optionnel : jeton AWX, sinon mot de passe d'admin demandé à chaque script
+# Chaque script demande l'instance AWX (menu tiré de ci/awx/awx-instances.properties :
+# exp = preprod et prod, fab = dev et val, tst = test), puis le compte AD et son mot de passe.
+# Pour répondre à l'avance : export AWX_INSTANCE=fab AWX_USER=<compte AD>
+export AWX_TOKEN_FILE=~/.awx-token     # optionnel : jeton AWX, à la place du mot de passe
 # export AWX_CA_FILE=/chemin/ca.pem    # optionnel : vérifie le certificat d'AWX, sinon curl -k
 ```
 
 ## 3. Ordre des scripts
+
+Tout d'un coup, dans cet ordre, l'instance AWX, le compte AD et le mot de
+passe demandés une seule fois (le mot de passe est vérifié avant la première
+étape) :
+
+```sh
+bash ci/awx/apply-all.sh                      # menu des phases (Entrée = install)
+bash ci/awx/apply-all.sh install              # toutes les étapes, cacerts compris, prérequis contrôlés
+bash ci/awx/apply-all.sh transfer             # export d'un AWX, import à blanc puis confirmé dans un autre (§ 6)
+bash ci/awx/apply-all.sh --list               # promote cell-workflow templates survey cacerts fixpack application-workflows certificates
+bash ci/awx/apply-all.sh --from fixpack       # reprendre là où un échec a arrêté
+bash ci/awx/apply-all.sh --only survey,cacerts
+AWX_PROMOTE=v0.2.0 bash ci/awx/apply-all.sh   # le projet passé en v0.2.0 d'abord
+```
+
+Le premier échec arrête tout et affiche le `--from` qui reprend. `cacerts`
+passe avant `fixpack` (que `AWX_FIXPACK_CACERTS_GROUP` y raccorde) ;
+`certificates` prend l'inventaire `WAS AIX` sauf `AWX_CERT_INVENTORY` ou
+`AWX_PORTAL_INVENTORY`. Ou script par script :
 
 ```sh
 bash ci/awx/apply-cell-workflow.sh            # 1

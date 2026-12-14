@@ -25,3 +25,9 @@
 *.war   binary
 *.ear   binary
 *.zip   binary
+
+# The offline CI toolchain (ci/offline): wheels, collection tarballs, Node.
+# Committed on purpose - the pipeline downloads nothing - and never diffed.
+*.whl     binary
+*.tar.gz  binary
+*.tar.xz  binary

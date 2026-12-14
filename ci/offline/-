@@ -1,0 +1,8 @@
+dulwich==1.2.22
+    # via -r requirements-git.txt
+merge3==1.0.0
+    # via -r requirements-git.txt
+typing-extensions==4.16.0
+    # via dulwich
+urllib3==2.8.0
+    # via dulwich

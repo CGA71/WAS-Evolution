@@ -1,0 +1,74 @@
+---
+# The WebSphere cacerts of an environment: built once, deployed host by host.
+#
+#   ansible-playbook -i inventories/cacerts <this> \
+#       -e target_env_group=<group> [-e '{"deployment_targets": ["<host>"]}']
+#
+# AWX "WAS AIX - cacerts: update", form ci/awx/surveys/cacerts-update.json,
+# declared by ci/awx/apply-cacerts.sh.
+#
+# The role wasevo.websphere.traditional.was_cacerts, unchanged from the
+# playbook it came from and run in production: two plays, two phases.
+#
+#   build    on the primary host of the group (was_primary_host), once: the
+#            active cacerts if this fix pack level was migrated already, else
+#            the vanilla one of the JDK; the site's certificates imported
+#            (an alias already present is left alone), keytool-checked, then
+#            fetched into the execution environment with its SHA-256.
+#   deploy   serial: 1 - one host at a time. A host whose cacerts already has
+#            that checksum is left alone (ALREADY_COMPLIANT). Otherwise:
+#            historical backup cacerts-pre-was-<WAS version> (made once),
+#            per-job rollback copy, install, checksum and keytool. A failure
+#            after the copy restores the rollback copy, checks it, and stops
+#            the job: the hosts after it are not touched.
+#
+# THE ACCOUNT. This playbook keeps the escalation it was validated with -
+# "sudo -u was" - and not the collection's "sudo su - was"
+# (playbooks/group_vars/all.yml, which would otherwise win over the play's
+# become_method, a variable outranking a keyword). The tasks that stage files
+# in /tmp run without become, as the connecting account, and are then copied
+# as was: that is how a file crosses from one account to the other on AIX.
+
+- name: The environment group this run acts on, refused early if it is missing
+  hosts: localhost
+  gather_facts: false
+  become: false
+  tasks:
+    - name: A target group is answered and exists in the inventory
+      ansible.builtin.assert:
+        that:
+          - target_env_group | default('') | length > 0
+          - target_env_group in groups
+        fail_msg: >-
+          target_env_group "{{ target_env_group | default('') }}" is not a group
+          of this inventory. Groups found: {{ groups.keys() | difference(['all', 'ungrouped']) | sort | join(', ') }}.
+        quiet: true
+
+- name: WAS cacerts - Construire le candidat sur l'AIX primaire
+  hosts: '{{ target_env_group }}'
+  gather_facts: false
+  become: true
+  become_method: sudo
+  become_user: was
+  vars:
+    ansible_become_method: sudo
+    ansible_become_exe: sudo
+    ansible_become_user: was
+  roles:
+    - role: wasevo.websphere.traditional.was_cacerts
+      was_cacerts_phase: build
+
+- name: WAS cacerts - Déployer le candidat sur les cibles
+  hosts: '{{ target_env_group }}'
+  gather_facts: false
+  serial: 1
+  become: true
+  become_method: sudo
+  become_user: was
+  vars:
+    ansible_become_method: sudo
+    ansible_become_exe: sudo
+    ansible_become_user: was
+  roles:
+    - role: wasevo.websphere.traditional.was_cacerts
+      was_cacerts_phase: deploy

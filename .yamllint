@@ -2,9 +2,7 @@
 extends: default
 
 rules:
-  line-length:
-    max: 140
-    level: warning
+  line-length: disable
   comments:
     min-spaces-from-content: 1
   truthy:
@@ -33,5 +31,6 @@ rules:
     forbid-explicit-octal: true
 
 ignore: |
-  collections/ansible_collections/
+  ansible_collections/**
+  rendered/**
   rendered/

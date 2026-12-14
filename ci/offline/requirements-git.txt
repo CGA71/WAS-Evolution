@@ -1,0 +1,4 @@
+# The git checks only (ci/gitcheck.py): a pure-Python git, no git binary in
+# python:3.11-slim. A subset of requirements.txt.
+dulwich==1.2.22
+merge3==1.0.0

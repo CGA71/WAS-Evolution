@@ -1,0 +1,240 @@
+---
+# Phase BUILD extraite du playbook AWX validé.
+- name: Vérifier que l'hôte primaire appartient au périmètre du job
+  ansible.builtin.assert:
+    that:
+    - primary_host in ansible_play_hosts_all
+    fail_msg: L'hôte primaire {{ primary_host }} est exclu du périmètre du job. Ne pas utiliser un Limit AWX qui exclut l'hôte primaire.
+  run_once: true
+- name: Vérifier les variables indispensables
+  ansible.builtin.assert:
+    that:
+    - was_product_xml is defined
+    - cacerts_source_path is defined
+    - cacerts_target_dir is defined
+    - cacerts_target_file is defined
+    - cacerts_storetype is defined
+    - cacerts_storepass is defined
+    - cacerts_trusted_certs is defined
+    - cacerts_trusted_certs | length > 0
+    fail_msg: Une ou plusieurs variables cacerts obligatoires sont absentes.
+  run_once: true
+  no_log: true
+- name: Construire et récupérer le cacerts candidat
+  run_once: true
+  delegate_to: '{{ primary_host }}'
+  block:
+  - name: Lire la version WAS sur l'hôte primaire
+    ansible.builtin.raw: sed -n 's:.*<version>[[:space:]]*\([^<]*\)[[:space:]]*</version>.*:\1:p' "{{ was_product_xml }}" | head -1
+    register: was_version_cmd
+    changed_when: false
+  - name: Valider la version WAS détectée
+    ansible.builtin.assert:
+      that:
+      - was_version_cmd.stdout | trim | length > 0
+      fail_msg: Impossible de déterminer la version WAS depuis {{ was_product_xml }}.
+  - name: Mémoriser la version WAS pour les deux plays
+    ansible.builtin.set_fact:
+      was_fixpack_version: '{{ was_version_cmd.stdout | trim }}'
+    delegate_to: localhost
+    delegate_facts: true
+    become: false
+  - name: Définir le backup historique du fixpack
+    ansible.builtin.set_fact:
+      historical_backup_file: '{{ cacerts_target_dir }}/cacerts-pre-was-{{ was_version_cmd.stdout | trim }}'
+  - name: Vérifier le backup historique du fixpack
+    ansible.builtin.stat:
+      path: '{{ historical_backup_file }}'
+    register: historical_backup_stat
+    changed_when: false
+  - name: Vérifier le cacerts actif sur l'hôte primaire
+    ansible.builtin.stat:
+      path: '{{ cacerts_target_file }}'
+      checksum_algorithm: sha256
+    register: active_cacerts_stat
+    changed_when: false
+  - name: Choisir la base de construction du candidat
+    ansible.builtin.set_fact:
+      cacerts_build_source: |-
+        {{
+          cacerts_target_file
+          if (
+            historical_backup_stat.stat.exists
+            and active_cacerts_stat.stat.exists
+          )
+          else cacerts_source_path
+        }}
+  - name: Afficher la stratégie de construction
+    ansible.builtin.debug:
+      msg:
+      - was_version={{ was_version_cmd.stdout | trim }}
+      - historical_backup={{ historical_backup_file }}
+      - historical_backup_exists={{ historical_backup_stat.stat.exists }}
+      - active_cacerts_exists={{ active_cacerts_stat.stat.exists }}
+      - build_source={{ cacerts_build_source }}
+      - |-
+        strategy={{
+          'ACTIVE_CACERTS_ALREADY_MIGRATED'
+          if historical_backup_stat.stat.exists
+          else 'VANILLA_CACERTS_FIRST_MIGRATION'
+        }}
+  - name: Créer le répertoire racine .awx-work
+    ansible.builtin.file:
+      path: '{{ cacerts_work_base }}'
+      state: directory
+      owner: was
+      group: was
+      mode: '0700'
+  - name: Supprimer un éventuel workspace source résiduel
+    ansible.builtin.file:
+      path: '{{ cacerts_work_dir }}'
+      state: absent
+  - name: Créer le workspace source du job
+    ansible.builtin.file:
+      path: '{{ cacerts_work_certs_dir }}'
+      state: directory
+      owner: was
+      group: was
+      mode: '0700'
+  - name: Vérifier le cacerts utilisé comme base
+    ansible.builtin.stat:
+      path: '{{ cacerts_build_source }}'
+      checksum_algorithm: sha256
+    register: source_cacerts_stat
+    changed_when: false
+  - name: Valider le cacerts utilisé comme base
+    ansible.builtin.assert:
+      that:
+      - source_cacerts_stat.stat.exists
+      - source_cacerts_stat.stat.isreg
+      - source_cacerts_stat.stat.readable
+      fail_msg: Le cacerts de base {{ cacerts_build_source }} est inutilisable.
+  - name: Copier le cacerts de base vers le workspace
+    ansible.builtin.copy:
+      src: '{{ cacerts_build_source }}'
+      dest: '{{ cacerts_work_file }}'
+      remote_src: true
+      owner: was
+      group: was
+      mode: '0600'
+  - name: Vérifier le cacerts initial avec keytool
+    ansible.builtin.command:
+      argv:
+      - '{{ aix_keytool_cmd }}'
+      - -list
+      - -keystore
+      - '{{ cacerts_work_file }}'
+      - -storetype
+      - '{{ cacerts_storetype }}'
+      - -storepass
+      - '{{ cacerts_storepass }}'
+    changed_when: false
+    no_log: true
+  - name: Nettoyer un éventuel staging SSH source
+    ansible.builtin.file:
+      path: '{{ cacerts_ssh_staging_dir }}'
+      state: absent
+    become: false
+  - name: Créer le staging SSH source
+    ansible.builtin.file:
+      path: '{{ cacerts_ssh_staging_dir }}'
+      state: directory
+      mode: '0755'
+    become: false
+  - name: Copier les certificats depuis AWX vers le staging SSH source
+    ansible.builtin.copy:
+      src: '{{ cert.src }}'
+      dest: '{{ cacerts_ssh_staging_dir }}/{{ cert.src | basename }}'
+      mode: '0644'
+    become: false
+    loop: '{{ cacerts_trusted_certs }}'
+    loop_control:
+      loop_var: cert
+      label: '{{ cert.alias }}'
+  - name: Copier les certificats vers le workspace was
+    ansible.builtin.raw: |
+      SOURCE_FILE="{{ cacerts_ssh_staging_dir }}/{{ cert.src | basename }}"
+      TARGET_FILE="{{ cacerts_work_certs_dir }}/{{ cert.src | basename }}"
+      test -r "${SOURCE_FILE}" || exit 1
+      cp "${SOURCE_FILE}" "${TARGET_FILE}" || exit 1
+      chmod 0600 "${TARGET_FILE}" || exit 1
+    changed_when: true
+    loop: '{{ cacerts_trusted_certs }}'
+    loop_control:
+      loop_var: cert
+      label: '{{ cert.alias }}'
+  - name: Supprimer le staging SSH source après transfert
+    ansible.builtin.file:
+      path: '{{ cacerts_ssh_staging_dir }}'
+      state: absent
+    become: false
+  - name: Importer les certificats dans le cacerts candidat
+    ansible.builtin.include_tasks:
+      file: import_cert.yml
+    loop: '{{ cacerts_trusted_certs }}'
+    loop_control:
+      loop_var: cert
+      label: '{{ cert.alias }}'
+  - name: Vérifier globalement le cacerts candidat
+    ansible.builtin.command:
+      argv:
+      - '{{ aix_keytool_cmd }}'
+      - -list
+      - -keystore
+      - '{{ cacerts_work_file }}'
+      - -storetype
+      - '{{ cacerts_storetype }}'
+      - -storepass
+      - '{{ cacerts_storepass }}'
+    changed_when: false
+    no_log: true
+  - name: Calculer le checksum du candidat sur l'AIX primaire
+    ansible.builtin.stat:
+      path: '{{ cacerts_work_file }}'
+      checksum_algorithm: sha256
+    register: candidate_source_stat
+    changed_when: false
+  - name: Mémoriser le checksum candidat
+    ansible.builtin.set_fact:
+      candidate_expected_sha256: '{{ candidate_source_stat.stat.checksum }}'
+    delegate_to: localhost
+    delegate_facts: true
+    become: false
+  - name: Créer le répertoire artifact dans l'Execution Environment
+    ansible.builtin.file:
+      path: '{{ controller_artifact_dir }}'
+      state: directory
+      mode: '0700'
+    delegate_to: localhost
+    become: false
+  - name: Récupérer le cacerts candidat dans l'Execution Environment
+    ansible.builtin.fetch:
+      src: '{{ cacerts_work_file }}'
+      dest: '{{ controller_artifact_file }}'
+      flat: true
+  - name: Contrôler le checksum de l'artifact AWX
+    ansible.builtin.stat:
+      path: '{{ controller_artifact_file }}'
+      checksum_algorithm: sha256
+    register: controller_artifact_stat
+    delegate_to: localhost
+    become: false
+    changed_when: false
+  - name: Valider l'artifact AWX
+    ansible.builtin.assert:
+      that:
+      - controller_artifact_stat.stat.checksum == candidate_source_stat.stat.checksum
+      fail_msg: Le candidat récupéré dans AWX diffère du fichier source.
+      success_msg: 'Candidat construit et récupéré : SHA-256={{ candidate_source_stat.stat.checksum }}.'
+    delegate_to: localhost
+    become: false
+  always:
+  - name: Nettoyer le staging SSH source
+    ansible.builtin.file:
+      path: '{{ cacerts_ssh_staging_dir }}'
+      state: absent
+    become: false
+  - name: Nettoyer le workspace source
+    ansible.builtin.file:
+      path: '{{ cacerts_work_dir }}'
+      state: absent

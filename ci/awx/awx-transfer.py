@@ -51,6 +51,7 @@ Connection, as the other scripts of ci/awx:
     AWX_API          https://<awx>/api/v2                    (required)
     AWX_TOKEN_FILE   file holding a personal access token    (preferred)
     AWX_USER         without a token, its password is asked  (default admin)
+    AWX_NETRC_FILE   a netrc written by the caller (apply-all.sh): no prompt
     AWX_CA_FILE      CA certificate to verify AWX; without it, not verified
 AWX is reached directly, never through the site's HTTP proxy (504).
 
@@ -165,6 +166,18 @@ class AWX(object):
         else:
             user = os.environ.get("AWX_USER", "admin")
             pw = os.environ.get("AWX_PASSWORD")      # tests only
+            netrc_file = os.environ.get("AWX_NETRC_FILE")
+            if pw is None and netrc_file:
+                # written by the calling script (apply-all.sh): the password
+                # typed once for the whole run
+                import netrc
+                host = urllib.parse.urlsplit(self.api).hostname
+                try:
+                    auth = netrc.netrc(netrc_file).authenticators(host)
+                except (OSError, netrc.NetrcParseError) as e:
+                    die("cannot read AWX_NETRC_FILE (%s): %s" % (netrc_file, e))
+                if auth:
+                    user, pw = auth[0], auth[2]
             if pw is None:
                 pw = getpass.getpass("AWX password for %s: " % user)
             raw = ("%s:%s" % (user, pw)).encode("utf-8")

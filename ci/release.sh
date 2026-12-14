@@ -6,12 +6,13 @@
 #   bash ci/release.sh 0.2.0 --no-push   the same, left local
 #
 # The version in galaxy.yml and the tag are written together, by this script,
-# so they cannot disagree; the release-version CI job refuses a tag where they
-# do. The tag is made on main, on the commit origin already has - the one its
+# so they cannot disagree; the git:tag CI job refuses a tag where they do,
+# or that is not on the default branch. The tag is made on the default branch, on the commit origin already has - the one its
 # pipeline validated - plus the one-line version commit. Check that pipeline
 # is green before running this: a tag is what AWX will run.
 #
-# REMOTE names the remote GitLab builds from (default: origin).
+# REMOTE names the remote GitLab builds from (default: origin). DEFAULT_BRANCH
+# is read from that remote's HEAD (master on this GitLab); set it to override.
 
 set -euo pipefail
 
@@ -32,11 +33,14 @@ GALAXY="ansible_collections/wasevo/websphere/galaxy.yml"
 cd "$ROOT"
 
 # --- where we are ------------------------------------------------------------
-[ "$(git rev-parse --abbrev-ref HEAD)" = "main" ] || die "not on main"
+branch="${DEFAULT_BRANCH:-$(git ls-remote --symref "$remote" HEAD 2>/dev/null \
+    | sed -n 's|^ref: refs/heads/\([^[:space:]]*\)[[:space:]]*HEAD$|\1|p')}"
+[ -n "$branch" ] || die "cannot read the default branch of $remote - set DEFAULT_BRANCH"
+[ "$(git rev-parse --abbrev-ref HEAD)" = "$branch" ] || die "not on $branch, the default branch"
 [ -z "$(git status --porcelain)" ] || die "uncommitted changes - a version is a commit, not a working tree"
-git fetch -q "$remote" main --tags
-[ "$(git rev-parse HEAD)" = "$(git rev-parse "$remote/main")" ] \
-    || die "main is not $remote/main - push or pull first: the version must be the code the pipeline validated"
+git fetch -q "$remote" "$branch" --tags
+[ "$(git rev-parse HEAD)" = "$(git rev-parse "$remote/$branch")" ] \
+    || die "$branch is not $remote/$branch - push or pull first: the version must be the code the pipeline validated"
 if git rev-parse -q --verify "refs/tags/$tag" >/dev/null; then die "$tag already exists"; fi
 
 # --- the version goes up -------------------------------------------------------
@@ -66,10 +70,10 @@ git tag -a "$tag" -m "WAS Evolution $tag"
 ok "tagged $tag on $(git rev-parse --short HEAD)"
 
 if $push; then
-    # Atomic: main and the tag land together or not at all.
-    git push -q --atomic "$remote" main "$tag"
-    ok "pushed main and $tag to $remote"
+    # Atomic: the branch and the tag land together or not at all.
+    git push -q --atomic "$remote" "$branch" "$tag"
+    ok "pushed $branch and $tag to $remote"
     printf '\nnext: once the %s pipeline is green,  bash ci/awx/promote.sh %s\n' "$tag" "$tag"
 else
-    printf '\nnot pushed. When ready:  git push --atomic %s main %s\n' "$remote" "$tag"
+    printf '\nnot pushed. When ready:  git push --atomic %s %s %s\n' "$remote" "$branch" "$tag"
 fi

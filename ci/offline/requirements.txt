@@ -1,0 +1,14 @@
+# What the CI jobs install, from ci/offline/wheels only (pip --no-index).
+# Pinned: the wheels in that directory are these versions and their
+# dependencies, for CPython 3.11 on Linux x86_64 (python:3.11-slim).
+# ansible-core 2.15: the version AWX runs, so the checks judge the code with
+# the same Ansible (a 2.15 controller runs on Python 3.9 to 3.11, not 3.12).
+# ansible-lint 24.12.2: the last release that accepts ansible-core 2.15.
+# Change a version here, then run ci/offline/refresh.sh on a machine that has
+# internet access, and commit wheels/ and SHA256SUMS with this file.
+ansible-core==2.15.13
+ansible-lint==24.12.2
+yamllint==1.38.0
+PyYAML==6.0.4
+dulwich==1.2.22
+merge3==1.0.0

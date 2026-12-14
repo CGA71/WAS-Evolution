@@ -1,0 +1,101 @@
+---
+# Import idempotent d'un certificat dans le cacerts candidat sur l'AIX primaire.
+# Variable de boucle attendue : cert
+
+- name: "Définir le chemin distant du certificat {{ cert.alias }}"
+  ansible.builtin.set_fact:
+    current_cert_remote_file: >-
+      {{ cacerts_work_certs_dir }}/{{ cert.src | basename }}
+
+- name: "Vérifier le certificat {{ cert.alias }}"
+  ansible.builtin.stat:
+    path: "{{ current_cert_remote_file }}"
+  register: current_cert_stat
+  changed_when: false
+
+- name: "Arrêter si le certificat {{ cert.alias }} est inutilisable"
+  ansible.builtin.assert:
+    that:
+      - current_cert_stat.stat.exists
+      - current_cert_stat.stat.isreg
+      - current_cert_stat.stat.readable
+      - current_cert_stat.stat.size | int > 0
+    fail_msg: >-
+      Le certificat {{ current_cert_remote_file }} est absent, vide,
+      non régulier ou non lisible.
+
+- name: "Valider le certificat {{ cert.alias }} avec le keytool IBM"
+  ansible.builtin.command:
+    argv:
+      - "{{ aix_keytool_cmd }}"
+      - "-printcert"
+      - "-file"
+      - "{{ current_cert_remote_file }}"
+  changed_when: false
+  no_log: true
+
+- name: "Rechercher l'alias {{ cert.alias }} avant import"
+  ansible.builtin.command:
+    argv:
+      - "{{ aix_keytool_cmd }}"
+      - "-list"
+      - "-keystore"
+      - "{{ cacerts_work_file }}"
+      - "-storetype"
+      - "{{ cacerts_storetype }}"
+      - "-storepass"
+      - "{{ cacerts_storepass }}"
+      - "-alias"
+      - "{{ cert.alias }}"
+  register: alias_before_import
+  changed_when: false
+  failed_when: false
+  no_log: true
+
+- name: "Mémoriser l'état initial de l'alias {{ cert.alias }}"
+  ansible.builtin.set_fact:
+    current_alias_was_present: "{{ alias_before_import.rc | int == 0 }}"
+
+- name: "Importer {{ cert.alias }} si absent"
+  ansible.builtin.command:
+    argv:
+      - "{{ aix_keytool_cmd }}"
+      - "-importcert"
+      - "-trustcacerts"
+      - "-noprompt"
+      - "-alias"
+      - "{{ cert.alias }}"
+      - "-file"
+      - "{{ current_cert_remote_file }}"
+      - "-keystore"
+      - "{{ cacerts_work_file }}"
+      - "-storetype"
+      - "{{ cacerts_storetype }}"
+      - "-storepass"
+      - "{{ cacerts_storepass }}"
+  when: not current_alias_was_present | bool
+  no_log: true
+
+- name: "Vérifier l'alias {{ cert.alias }} après traitement"
+  ansible.builtin.command:
+    argv:
+      - "{{ aix_keytool_cmd }}"
+      - "-list"
+      - "-keystore"
+      - "{{ cacerts_work_file }}"
+      - "-storetype"
+      - "{{ cacerts_storetype }}"
+      - "-storepass"
+      - "{{ cacerts_storepass }}"
+      - "-alias"
+      - "{{ cert.alias }}"
+  changed_when: false
+  no_log: true
+
+- name: "Résultat pour {{ cert.alias }}"
+  ansible.builtin.debug:
+    msg:
+      - "alias={{ cert.alias }}"
+      - "certificate={{ cert.src | basename }}"
+      - "status={{ 'DEJA_PRESENT' if current_alias_was_present | bool else 'IMPORTE' }}"
+      - "verification_after_import=OK"

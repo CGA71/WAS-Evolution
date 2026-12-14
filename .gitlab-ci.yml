@@ -1,14 +1,34 @@
 ---
+# NO INTERNET. A pipeline downloads nothing: every tool the jobs use is in
+# this repository, under ci/offline (ci/offline/README.md), installed in the
+# job's container from there - pip with --no-index, ansible-galaxy --offline,
+# Node unpacked from a tarball - and checked against ci/offline/SHA256SUMS
+# first. The one image is the base the jobs start from, CI_BASE_IMAGE
+# (python:3.11-slim, Docker, linux/amd64), taken from the runner's own cache
+# (pull_policy: if-not-present) or from a local registry - never pulled from
+# the internet. Refreshing ci/offline is a workstation step
+# (ci/offline/refresh.sh), never a job. The targets are AIX servers (AIX 7.3):
+# nothing here tests the Linux container the jobs run in.
+#
 # Three stages, in the order a WAS installation on a physical AIX server can
 # go wrong, and in increasing cost:
 #
-#   validation   No change anywhere. The static gates - the model refuses
-#                invalid product / JDK pairs and production without being
-#                asked, the traditional chain works against a fake cell, the
-#                portal logic holds - and, on ServeurAIX, the binaries mount
-#                point: mounted, of the declared type, readable, carrying the
-#                Installation Manager archive and a WAS repository; then the
-#                forge preflight (filesets, AIX Toolbox commands, free space).
+#   validation   No change anywhere.
+#                checks        every static check, one job (ci/check-all.sh):
+#                              yamllint, ansible-lint (advisory), syntax,
+#                              jvm-batch, model-matrix, pilot-render,
+#                              stub-unit, portal-unit - each step runs, the
+#                              job ends with a table of all of them
+#                git:tag       a version tag: vX.Y.Z, the version galaxy.yml
+#                              declares, a commit of the default branch, above
+#                              every other version
+#                git:merge     a branch merges into its target: blocking in a
+#                              merge request, advisory on a branch push
+#                git:retrofit  on the default branch: it merges into every
+#                              other branch
+#                (ci/gitcheck.py - computed in memory, nothing is pushed)
+#                Then, on ServeurAIX, the binaries mount point and the forge
+#                preflight (filesets, AIX Toolbox commands, free space).
 #   build        The product on ServeurAIX: Installation Manager, the fix
 #                packs, WAS, read from the mount. Then the whole build is
 #                replayed and must report changed=0 - the proof that the
@@ -17,10 +37,9 @@
 #                the federated node, the cluster, its members, started - and
 #                replayed, changed=0 again. Manual: it is a click, not a push.
 #
-# NOTHING HERE NEEDS KUBERNETES. The server jobs reach ServeurAIX over SSH from
-# a plain Python image, with inventories/aix. They are skipped, not failed,
-# when the CI variables that reach the server are absent, so a fork or a clone
-# still gets the static gates.
+# The server jobs reach ServeurAIX over SSH, with inventories/aix. They are
+# skipped, not failed, when the CI variables that reach the server are absent,
+# so a fork or a clone still gets the static gates.
 #
 # CI/CD variables (Settings > CI/CD > Variables), none of them in this file:
 #
@@ -30,26 +49,40 @@
 #   AIX_SSH_KNOWN_HOSTS   File or variable. ServeurAIX's host key line(s), as
 #                         ssh-keyscan prints them. Without it the key is taken
 #                         on first use, and the job says so.
+#   AIX_JOB_IMAGE         The image of the ServeurAIX jobs: CI_BASE_IMAGE plus
+#                         an ssh client (python:3.11-slim has none). A local
+#                         image; without ssh the job stops and says so.
 #   WAS_ENVIRONMENT       The environment code to build ServeurAIX as - what
 #                         the AWX survey would ask: a DSI family, alone or with
 #                         an instance (DEV01, VAL02...). No default, on purpose.
 #   WAS_ADMIN_USER        The WAS administrative console user.
 #   WAS_ADMIN_PASSWORD    Masked and protected. Written to a 0600 vars file,
 #                         never to a command line.
+#   RETROFIT_SKIP         Optional regular expression: branches git:retrofit
+#                         leaves out (e.g. ^archive/).
 #
 # The build and deploy stages run on the default branch only, and one pipeline
 # at a time (resource_group): two pipelines installing on one server contend
 # for Installation Manager's lock.
 #
 # Versions: ci/release.sh X.Y.Z writes X.Y.Z into galaxy.yml and tags vX.Y.Z;
-# a tag pipeline runs the static gates and release-version, nothing that
-# changes ServeurAIX. AWX runs a tag, set by ci/awx/promote.sh.
+# a tag pipeline runs the checks and git:tag, nothing that changes
+# ServeurAIX. AWX runs a tag, set by ci/awx/promote.sh.
 
 stages:
-  - image
   - validation
   - build
   - deploy
+
+# One pipeline per push: a merge request pipeline when the branch has an open
+# merge request, a branch pipeline otherwise, and tag pipelines.
+workflow:
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    - if: $CI_COMMIT_BRANCH && $CI_OPEN_MERGE_REQUESTS
+      when: never
+    - if: $CI_COMMIT_BRANCH
+    - if: $CI_COMMIT_TAG
 
 default:
   tags:
@@ -63,9 +96,8 @@ variables:
   # read ansible.cfg from it - every setting in that file is silently ignored
   # here. The two that matter are therefore passed as environment variables.
   # The repository root is the collections path because it is the directory
-  # that CONTAINS ansible_collections/, which is what Ansible looks for.
-  # The collections the roles call (ansible.posix, community.general) are not
-  # installed by the jobs: they come in the CI image, under
+  # that CONTAINS ansible_collections/, which is what Ansible looks for. The
+  # collections the roles call come from ci/offline, installed under
   # /usr/share/ansible/collections - after the checkout, so ours comes first.
   ANSIBLE_COLLECTIONS_PATH: "$CI_PROJECT_DIR:/usr/share/ansible/collections"
   ANSIBLE_ROLES_PATH: "$CI_PROJECT_DIR/ansible_collections/wasevo/websphere/roles"
@@ -73,351 +105,69 @@ variables:
   # Only for ssh-keyscan when AIX_SSH_KNOWN_HOSTS is absent; Ansible reads the
   # host from the inventory.
   AIX_HOST: test-was-01
-  # The image every Python job runs in: ansible-core, ansible-lint, yamllint,
-  # PyYAML, git, ssh and the collections, built from ci/image/Dockerfile by
-  # the ci-image job. No other job connects to pypi.org, galaxy.ansible.com or
-  # the Debian mirrors. Bump the tag when the Dockerfile or
-  # collections/requirements.yml changes. To run from another image (an
-  # internal registry, AWX's Execution Environment with ansible-lint and
-  # yamllint added), set CI_IMAGE in Settings > CI/CD > Variables.
-  CI_IMAGE_TAG: "1"
-  CI_IMAGE: "$CI_REGISTRY_IMAGE/ci:$CI_IMAGE_TAG"
-  # Passed to ansible-galaxy inside the image build: the network here goes
-  # through a TLS-intercepting proxy.
-  CI_IMAGE_GALAXY_OPTS: "--ignore-certs"
+  # The base of every job, from the runner's cache or a local registry. The
+  # wheels of ci/offline are built for its Python (3.11, linux/amd64): change
+  # both together (ci/offline/README.md).
+  CI_BASE_IMAGE: "python:3.11-slim"
+  AIX_JOB_IMAGE: "$CI_BASE_IMAGE"
+
 
 # ---------------------------------------------------------------------------
-# The CI image. The one job that reaches the outside, and only when what the
-# image holds changes - or on demand, BUILD_CI_IMAGE=1 at "Run pipeline".
-# kaniko builds without a privileged runner or a Docker daemon. Needs the
-# project's Container Registry (Settings > General > Visibility).
-# Behind the proxy, kaniko may refuse a certificate: CI_IMAGE_KANIKO_OPTS
-# takes --skip-tls-verify-pull or --registry-certificate.
+# Static checks and git checks. No server, no credentials, no internet.
 # ---------------------------------------------------------------------------
 
-ci-image:
-  stage: image
+.offline:
   image:
-    name: gcr.io/kaniko-project/executor:v1.23.2-debug
-    entrypoint: [""]
-  rules:
-    - if: $BUILD_CI_IMAGE
-    - changes:
-        - ci/image/Dockerfile
-        - collections/requirements.yml
-  script:
-    - |
-      mkdir -p /kaniko/.docker
-      printf '{"auths":{"%s":{"username":"%s","password":"%s"}}}' \
-        "$CI_REGISTRY" "$CI_REGISTRY_USER" "$CI_REGISTRY_PASSWORD" > /kaniko/.docker/config.json
-    - >-
-      /kaniko/executor
-      --context "$CI_PROJECT_DIR"
-      --dockerfile "$CI_PROJECT_DIR/ci/image/Dockerfile"
-      --build-arg "GALAXY_OPTS=${CI_IMAGE_GALAXY_OPTS:-}"
-      --destination "$CI_IMAGE"
-      ${CI_IMAGE_KANIKO_OPTS:-}
+    name: $CI_BASE_IMAGE
+    # Never pulled from a registry when the runner has it. The runner must
+    # allow it: pull_policy = ["if-not-present"] (or allowed_pull_policies
+    # including it) in its config.toml.
+    pull_policy: if-not-present
 
-
-# ---------------------------------------------------------------------------
-# Static checks. No server, no credentials.
-# ---------------------------------------------------------------------------
-
-.static:
-  # Ansible, the linters and the collections the roles call
-  # (community.general.pam_limits, ansible.posix...) are in the image:
-  # nothing is installed here.
-  image: $CI_IMAGE
-
-yamllint:
-  extends: .static
+checks:
+  extends: .offline
   stage: validation
   script:
-    - ansible --version
-    - ansible-galaxy collection list
-    - ansible-doc community.general.pam_limits
-    - yamllint .
-
-ansible-lint:
-  extends: .static
-  stage: validation
-  script:
-    # --offline: ansible-lint would otherwise install requirements.yml from
-    # galaxy.ansible.com itself; the image already holds it.
-    - ansible-lint --offline $COLLECTION
-  # Advisory while the later-wave roles are still stubs.
-  allow_failure: true
-
-syntax:
-  extends: .static
-  stage: validation
-  # THE ENVIRONMENT HAS TO BE PASSED, EVEN HERE. Most of these playbooks take
-  # their host pattern from was_environment, because the environment is a
-  # launch input rather than a directory. Ansible renders `hosts` before it
-  # parses anything else, so a syntax check without that variable fails on
-  # "'was_environment' is undefined" - a message about the playbook being
-  # unparsable, which it is not. The value is arbitrary here: --syntax-check
-  # matches no host and contacts nothing, it only has to render.
-  #
-  # This job was red for exactly that reason once, and a red job here keeps
-  # the build and deploy stages from running.
-  script:
-    - ansible-playbook --syntax-check $COLLECTION/playbooks/pilot_render_matrix.yml
-    - ansible-playbook --syntax-check $COLLECTION/playbooks/model_validate.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/forge_preflight.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_config.yml -e was_environment=SYNTAX
-    # Each step of the traditional plane is its own playbook so it can be
-    # replayed on its own, so each one is syntax-checked on its own too.
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_incident_audit.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_cluster.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_cluster_members.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_j2c.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_jdbc.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_shared_libraries.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_sibus.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_jms.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_transactions.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_ejb_container.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_cdi.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_jpa.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_ssl.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_security.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_policy_sets.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_dynamic_cache.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_log_management.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_log_cleanup.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_pmi.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/guard_target.yml -e was_environment=SYNTAX
-    # The API families: catalogues over the steps above, one entry point each.
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/family_0_foundation.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/family_2_persistence.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/family_3_enterprise.yml -e was_environment=SYNTAX
-    # The AIX server: the mount check and the install chain.
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/binaries_mount.yml
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/binaries_unmount.yml
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/binaries_mount_check.yml
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_jvm_stop.yml
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_jvm_start.yml
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_fixpack_dmgr.yml
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_fixpack_ihs.yml
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_ihs_control.yml
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_install_im.yml -e was_environment=SYNTAX
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_apply_fixpacks.yml -e was_environment=SYNTAX
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_install_was.yml -e was_environment=SYNTAX
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_install_ihs.yml -e was_environment=SYNTAX
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_install_plugin.yml -e was_environment=SYNTAX
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_create_profiles.yml -e was_environment=SYNTAX
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_start.yml -e was_environment=SYNTAX
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_log_root.yml -e was_environment=SYNTAX
-    # Applications: deployment and every step of a decommissioning.
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_application_deploy.yml -e was_environment=SYNTAX
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check
-        $COLLECTION/playbooks/traditional_application_decommission.yml -e was_environment=SYNTAX
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check
-        $COLLECTION/playbooks/traditional_application_remove_node.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/family_1_web_services.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/family_6_management.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/family_4_messaging.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/family_5_extended.yml -e was_environment=SYNTAX
-    # Certificates: inventory and renewal on the dmgr, the portal on AWX's web front.
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_certificates.yml -e was_environment=SYNTAX
-    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_certificate_renewal.yml -e was_environment=SYNTAX
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/platform_certificate_portal.yml
-    # Applications: the inventory the portal reads, and the portal.
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_applications.yml -e was_environment=SYNTAX
-    - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/platform_application_portal.yml
-
-# The environment is a launch input, so the loop passes it as one - exactly as
-# the AWX survey does. There is no list of environment codes to iterate: what
-# is tested is the MECHANISM, on the environment group the template inventory
-# declares.
-#
-# Production is tested through was_environment_tier, not through a code,
-# because no code is production in this collection's eyes - the tier is
-# declared alongside the environment.
-# The JVM batch script against a fake WAS profile - discovery and -Xmx
-# reading, the stop command, the kill of a JVM that ignores it, the start, the
-# node agent - and the IHS control script against fake Apache instances.
-jvm-batch:
-  extends: .static
-  stage: validation
-  script:
-    - sh ci/test-jvm-batch.sh
-    - sh ci/test-ihs-control.sh
-
-model-matrix:
-  extends: .static
-  stage: validation
-  script:
-    - |
-      set -e
-      echo "=============== the declared environment validates ==============="
-      ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml         -e was_environment=ENVCODE
-    - |
-      echo "=============== a prod tier must be refused unacknowledged ==============="
-      if ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml \
-           -e was_environment=ENVCODE -e was_environment_tier=prod; then
-        echo "FAIL: production was accepted without acknowledgement"; exit 1
-      fi
-      echo "refused as expected"
-    - |
-      set -e
-      echo "=============== and passes once acknowledged ==============="
-      ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml \
-        -e was_environment=ENVCODE -e was_environment_tier=prod \
-        -e model_allow_production=true
-    - |
-      set -e
-      echo "=============== blank survey names are derived, filled ones win ==============="
-      # Exactly what AWX sends for optional questions left blank: "" for each.
-      # An extra var named was_cell_name="" would outrank the model and empty
-      # the name; the survey's names are survey_* so a blank one is ignored.
-      ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml \
-        -e '{"was_environment": "ENVCODE", "survey_was_cell_name": "", "survey_was_cluster_name": "",
-             "survey_was_node_name": "", "survey_was_cluster_member_name": "",
-             "survey_was_dmgr_profile_name": ""}' > survey-blank.log
-      grep -q "_ENVCODE" survey-blank.log         || { echo "FAIL: a blank survey cell name was not derived"; exit 1; }
-      ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml \
-        -e was_environment=ENVCODE -e survey_was_cell_name=ImposedCell > survey-filled.log
-      grep -q "ImposedCell" survey-filled.log         || { echo "FAIL: a survey cell name filled in did not win"; exit 1; }
-      echo "blank names derived, a filled one imposed"
-    - |
-      echo "=============== an unusable code must be refused ==============="
-      # Not "unknown" - any code a site uses is accepted. This one is refused
-      # for its shape: a value that cannot be a WAS object name or a path.
-      if ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml            -e "was_environment=no pe"; then
-        echo "FAIL: an unusable environment code was accepted"; exit 1
-      fi
-      echo "refused as expected"
-    - |
-      set -e
-      echo "=============== environment families: a family and an instance ==============="
-      # The site's families are inventory data; these two are test families,
-      # never a real code. With families declared, the code must be one of
-      # them, alone or with a two-digit instance, and the family decides the
-      # tier.
-      FAMILIES='{"was_environment_families": {"ENVCODE": {"tier": "non_prod", "long_name": "Test"},
-                 "PRDCODE": {"tier": "prod", "long_name": "Prod test"}}, "model_require_hosts": false}'
-      ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml \
-        -e "$FAMILIES" -e was_environment=ENVCODE01 > family.log
-      grep -q "family ENVCODE, instance 01" family.log || { echo "FAIL: ENVCODE01 was not read as ENVCODE + 01"; exit 1; }
-      for refused in ENVCODE1 OTHER01 ENVCODE01X; do
-        if ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml \
-             -e "$FAMILIES" -e was_environment=$refused > /dev/null 2>&1; then
-          echo "FAIL: $refused was accepted although it is no family + instance"; exit 1
-        fi
-      done
-      echo "=============== the family decides the tier ==============="
-      if ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml \
-           -e "$FAMILIES" -e was_environment=PRDCODE02 > /dev/null 2>&1; then
-        echo "FAIL: a production family ran without acknowledgement"; exit 1
-      fi
-      if ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml \
-           -e "$FAMILIES" -e was_environment=PRDCODE02 -e was_environment_tier=non_prod \
-           -e model_allow_production=true > /dev/null 2>&1; then
-        echo "FAIL: a production family answered as non_prod was accepted"; exit 1
-      fi
-      ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml \
-        -e "$FAMILIES" -e was_environment=PRDCODE02 -e model_allow_production=true > /dev/null
-      echo "families: instance read, strays refused, the tier taken from the family"
-    - |
-      echo "=============== an environment with no hosts must be refused ==============="
-      if ansible-playbook -i inventories/was $COLLECTION/playbooks/model_validate.yml            -e was_environment=NOSUCH; then
-        echo "FAIL: an environment with no hosts was accepted"; exit 1
-      fi
-      echo "refused as expected"
-    - |
-      echo "=============== the diagnostic JDK must be refused ==============="
-      # The environment and the channel are passed so that this refusal is the
-      # one being asserted. Without them the play fails on "no environment was
-      # supplied" and the check passed for the wrong reason - a test that can
-      # only succeed is not a test. Hence the grep as well as the exit code.
-      if ansible-playbook $COLLECTION/playbooks/pilot_render_matrix.yml \
-           -e was_environment=PILOT -e was_channel=Extranet \
-           -e '{"pilot_targets": [{"file": "example_diagnostic_only.yml", "label": "the diagnostic JDK"}]}' \
-           > diagnostic.log 2>&1; then
-        echo "FAIL: the diagnostic JDK was accepted"; exit 1
-      fi
-      grep -qi "diagnostic" diagnostic.log \
-        || { echo "FAIL: it was refused, but not for the diagnostic JDK:"; tail -20 diagnostic.log; exit 1; }
-      echo "refused as expected, and for the right reason"
-
-# One datasource, declared once, rendered for all three phases.
-# One declared datasource, rendered into all three trajectory couples. If the
-# three renders disagree, layer 1 is wrong - which is the point of doing this
-# on one object in wave 0 rather than discovering it thirty modules later.
-#
-# The environment AND the channel are passed here. The play needs no inventory
-# - it runs on localhost - but it resolves the model, and the model refuses to
-# run without the two inputs that name every object it renders. Both are
-# arbitrary here: what is being compared is the three renders of one object,
-# not the names.
-#
-# They have to be passed explicitly because GitLab checks out into a
-# world-writable directory, so Ansible refuses to read ansible.cfg - and
-# ansible.cfg is what points at inventories/was, whose group_vars would
-# otherwise supply the channel. Everything that file configures has to be an
-# argument here.
-pilot-render:
-  extends: .static
-  stage: validation
-  script:
-    - ansible-playbook $COLLECTION/playbooks/pilot_render_matrix.yml -e was_environment=PILOT -e was_channel=Extranet
+    - sh ci/offline/install.sh full
+    - bash ci/check-all.sh
   artifacts:
-    paths: [rendered/]
+    when: always
+    paths: [check-logs/, rendered/]
     expire_in: 1 week
 
-# The driver, the handler and the fake cell, with no server and no Ansible.
-# Fast, and it catches most regressions before anything is deployed.
-stub-unit:
-  image: $CI_IMAGE
-  stage: validation
-  # PyYAML and nothing else: the check that renders the shared model for WAS
-  # traditional reads model/example/common.yml, and the driver, the handlers
-  # and the fake cell need only the standard library. Still no Ansible here -
-  # this gate stays the cheapest one.
-  script:
-    - bash ci/run-stub-tests.sh
-    - python3 ci/test-incident-audit.py
-    - python3 ci/test-awx-transfer.py
-
-# The certificate and application portals' logic - status for today, newest report per cell,
-# actions per issuer, extra vars of a launch - without a browser and without
-# AWX. Node only: the page has no build step and no dependency.
-portal-unit:
-  image: node:22-alpine
-  stage: validation
-  script:
-    - node ci/portal-tests.js
-    - node ci/application-portal-tests.js
-
-# A tag is a version AWX will run (ci/awx/promote.sh). ci/release.sh writes the
-# version into galaxy.yml and makes the tag together; this refuses a tag made
-# any other way that does not match: vX.Y.Z, X.Y.Z in galaxy.yml, and a commit
-# of the default branch - a tag on an unmerged branch is code nobody reviewed.
-release-version:
-  image: $CI_IMAGE
+.git-check:
+  extends: .offline
   stage: validation
   variables:
+    # The whole history: the checks walk it.
     GIT_DEPTH: "0"
+  before_script:
+    - sh ci/offline/install.sh git
+
+git:tag:
+  extends: .git-check
   rules:
     - if: $CI_COMMIT_TAG
   script:
-    - |
-      set -e
-      expr "$CI_COMMIT_TAG" : 'v[0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*$' > /dev/null \
-        || { echo "FAIL: the tag $CI_COMMIT_TAG is not vX.Y.Z"; exit 1; }
-      declared="$(sed -n 's/^version:[[:space:]]*//p' $COLLECTION/galaxy.yml | tr -d "\"' ")"
-      [ "v$declared" = "$CI_COMMIT_TAG" ] \
-        || { echo "FAIL: galaxy.yml says $declared, the tag says $CI_COMMIT_TAG - use ci/release.sh"; exit 1; }
-      echo "galaxy.yml and the tag agree: $declared"
-    - |
-      set -e
-      git config --global --add safe.directory "$CI_PROJECT_DIR"
-      git fetch -q origin "+refs/heads/$CI_DEFAULT_BRANCH:refs/remotes/origin/$CI_DEFAULT_BRANCH"
-      git merge-base --is-ancestor "$CI_COMMIT_SHA" "origin/$CI_DEFAULT_BRANCH" \
-        || { echo "FAIL: $CI_COMMIT_TAG is not on $CI_DEFAULT_BRANCH"; exit 1; }
-      echo "$CI_COMMIT_TAG is a commit of $CI_DEFAULT_BRANCH"
+    - python3 ci/gitcheck.py tag
+
+git:merge:
+  extends: .git-check
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+    # A branch with no merge request yet: the merge into the default branch,
+    # reported early, not blocking.
+    - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != $CI_DEFAULT_BRANCH
+      allow_failure: true
+  script:
+    - python3 ci/gitcheck.py merge
+
+git:retrofit:
+  extends: .git-check
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - python3 ci/gitcheck.py retrofit
 
 
 # ---------------------------------------------------------------------------
@@ -425,13 +175,17 @@ release-version:
 # ---------------------------------------------------------------------------
 
 .aix:
-  image: $CI_IMAGE
+  image:
+    name: $AIX_JOB_IMAGE
+    pull_policy: if-not-present
   variables:
     ANSIBLE_STDOUT_CALLBACK: default
   before_script:
-    # ssh, ansible-core and the collections of requirements.yml come in the
-    # image: forge_preflight checks the collections that file declares, and
-    # finds them on ANSIBLE_COLLECTIONS_PATH.
+    # ansible-core and the collections from ci/offline, as for the checks;
+    # forge_preflight finds the collections on ANSIBLE_COLLECTIONS_PATH. The
+    # ssh client is the image's: AIX_JOB_IMAGE.
+    - sh ci/offline/install.sh full
+    - command -v ssh > /dev/null || { echo "AIX_JOB_IMAGE ($AIX_JOB_IMAGE) has no ssh client - set it to a local image that has one"; exit 1; }
     # The key and the known host, from CI variables, never from the repository.
     - |
       set -e
