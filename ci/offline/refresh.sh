@@ -6,10 +6,13 @@
 #   bash ci/offline/refresh.sh
 #
 # Reads the versions from requirements.txt, collections.txt and node.txt,
-# downloads for CPython 3.12 on Linux x86_64 (the python:3.12-slim the jobs
-# run in, whatever the workstation is), replaces wheels/, collections/ and
-# node/, verifies Node against nodejs.org's SHASUMS256.txt and writes
-# SHA256SUMS. Needs python3 (with pip) and curl.
+# resolves the wheels for CPython 3.11 on Linux x86_64 (the python:3.11-slim
+# the jobs run in, whatever the workstation is), replaces wheels/,
+# collections/ and node/, verifies Node against nodejs.org's SHASUMS256.txt
+# and writes SHA256SUMS. Needs python3 (with pip), curl, and uv (installed
+# with pip if absent): pip evaluates markers such as platform_system for the
+# workstation - on Windows, ansible-lint then resolves to an old release - uv
+# resolves for the target platform.
 
 set -euo pipefail
 
@@ -21,11 +24,15 @@ say() { printf '\n== %s\n' "$*"; }
 
 say "wheels (requirements.txt)"
 rm -rf wheels.new && mkdir wheels.new
-python3 -m pip download --quiet --dest wheels.new --only-binary=:all: \
+python3 -m uv --version > /dev/null 2>&1 || python3 -m pip install --quiet --user uv
+python3 -m uv pip compile --quiet --python-platform x86_64-manylinux_2_28 \
+    --python-version 3.11 --only-binary :all: --no-header requirements.txt -o wheels.new/lock.txt
+python3 -m pip download --quiet --dest wheels.new --only-binary=:all: --no-deps \
     --platform manylinux_2_17_x86_64 --platform manylinux2014_x86_64 \
     --platform manylinux_2_28_x86_64 --platform linux_x86_64 \
-    --python-version 3.12 --implementation cp --abi cp312 --abi abi3 --abi none \
-    -r requirements.txt
+    --python-version 3.11 --implementation cp --abi cp311 --abi abi3 --abi none \
+    -r wheels.new/lock.txt
+rm wheels.new/lock.txt
 rm -rf wheels && mv wheels.new wheels
 ls wheels | wc -l
 

@@ -8,7 +8,7 @@
 #   sh ci/offline/install.sh git    dulwich and merge3 only - the git checks
 #
 # Every file is checked against SHA256SUMS first: what runs is what was
-# committed. Runs in python:3.12-slim (Linux x86_64); it installs as root,
+# committed. Runs in python:3.11-slim (Linux x86_64); it installs as root,
 # which is what the job's container is.
 
 set -eu

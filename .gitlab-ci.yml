@@ -4,7 +4,7 @@
 # job's container from there - pip with --no-index, ansible-galaxy --offline,
 # Node unpacked from a tarball - and checked against ci/offline/SHA256SUMS
 # first. The one image is the base the jobs start from, CI_BASE_IMAGE
-# (python:3.12-slim, Docker, linux/amd64), taken from the runner's own cache
+# (python:3.11-slim, Docker, linux/amd64), taken from the runner's own cache
 # (pull_policy: if-not-present) or from a local registry - never pulled from
 # the internet. Refreshing ci/offline is a workstation step
 # (ci/offline/refresh.sh), never a job. The targets are AIX servers (AIX 7.3):
@@ -50,7 +50,7 @@
 #                         ssh-keyscan prints them. Without it the key is taken
 #                         on first use, and the job says so.
 #   AIX_JOB_IMAGE         The image of the ServeurAIX jobs: CI_BASE_IMAGE plus
-#                         an ssh client (python:3.12-slim has none). A local
+#                         an ssh client (python:3.11-slim has none). A local
 #                         image; without ssh the job stops and says so.
 #   WAS_ENVIRONMENT       The environment code to build ServeurAIX as - what
 #                         the AWX survey would ask: a DSI family, alone or with
@@ -106,9 +106,9 @@ variables:
   # host from the inventory.
   AIX_HOST: test-was-01
   # The base of every job, from the runner's cache or a local registry. The
-  # wheels of ci/offline are built for its Python (3.12, linux/amd64): change
+  # wheels of ci/offline are built for its Python (3.11, linux/amd64): change
   # both together (ci/offline/README.md).
-  CI_BASE_IMAGE: "python:3.12-slim"
+  CI_BASE_IMAGE: "python:3.11-slim"
   AIX_JOB_IMAGE: "$CI_BASE_IMAGE"
 
 
