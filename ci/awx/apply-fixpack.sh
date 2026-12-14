@@ -48,8 +48,8 @@
 # done at the node agent start, everything being stopped then. Each stop and
 # start node of the workflow carries its own batch.
 #
-#   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-fixpack.sh          apply
-#   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-fixpack.sh --show   the workflow
+#   bash ci/awx/apply-fixpack.sh          apply
+#   bash ci/awx/apply-fixpack.sh --show   the workflow
 #
 # Run it after apply-cell-workflow.sh, which creates the inventory and the fix
 # pack template. The batch names are JVM_BATCHES below, the same as
@@ -60,8 +60,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-API="${AWX_API:-https://awx.cloud-tst.siteb/api/v2/}"
-AWX_USER="${AWX_USER:-ad16118}"
+. "$HERE/awx-target.sh"   # API and AWX_USER: the AWX instance and the AD account, asked
 WORKFLOW="${AWX_BATCH_WORKFLOW:-WAS AIX - Fix pack WAS by JVM batch}"
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_CELL_INVENTORY:-WAS AIX}"

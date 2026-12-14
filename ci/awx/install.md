@@ -30,8 +30,10 @@ autre branche fait échouer l'étape 4 avec
 ## 2. Connexion à AWX
 
 ```sh
-export AWX_API=https://<awx>/api/v2
-export AWX_TOKEN_FILE=~/.awx-token     # optionnel : jeton AWX, sinon mot de passe d'admin demandé à chaque script
+# Chaque script demande l'instance AWX (menu tiré de ci/awx/awx-instances.properties :
+# exp = preprod et prod, fab = dev et val, tst = test), puis le compte AD et son mot de passe.
+# Pour répondre à l'avance : export AWX_INSTANCE=fab AWX_USER=<compte AD>
+export AWX_TOKEN_FILE=~/.awx-token     # optionnel : jeton AWX, à la place du mot de passe
 # export AWX_CA_FILE=/chemin/ca.pem    # optionnel : vérifie le certificat d'AWX, sinon curl -k
 ```
 

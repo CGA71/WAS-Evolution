@@ -7,7 +7,7 @@
 #              built on the group's primary host, then deployed host by host
 #              (serial 1), rollback per host (surveys/cacerts-update.json)
 #
-#   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-cacerts.sh
+#   bash ci/awx/apply-cacerts.sh
 #
 # CREDENTIALS. As for every apply-*.sh, none is looked up or attached: the
 # template asks them at launch - the Machine credential of the account that
@@ -30,8 +30,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-API="${AWX_API:-https://awx.example.internal/api/v2}"
-AWX_USER="${AWX_USER:-admin}"
+. "$HERE/awx-target.sh"   # API and AWX_USER: the AWX instance and the AD account, asked
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_CACERTS_INVENTORY:-WAS AIX cacerts}"
 INVENTORY_FILE="inventories/cacerts/hosts.yml"

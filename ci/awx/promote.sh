@@ -20,8 +20,8 @@
 
 set -euo pipefail
 
-API="${AWX_API:-https://awx.cloud-tst.siteb/api/v2/}"
-AWX_USER="${AWX_USER:-ad16118}"
+HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+. "$HERE/awx-target.sh"   # API and AWX_USER: the AWX instance and the AD account, asked
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 
 say() { printf '\n== %s\n' "$*"; }

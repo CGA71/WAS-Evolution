@@ -24,8 +24,8 @@
 # AWX_APP_INVENTORY_ENVIRONMENTS, and the template "Applications - portal" that
 # copies the page behind AWX's web front.
 #
-#   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-application-workflows.sh
-#   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-application-workflows.sh --show
+#   bash ci/awx/apply-application-workflows.sh
+#   bash ci/awx/apply-application-workflows.sh --show
 #
 # Run after apply-cell-workflow.sh, which creates the inventory "WAS AIX".
 # Re-runnable: every object is found by name and patched. The applications
@@ -35,8 +35,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-API="${AWX_API:-https://awx.cloud-tst.siteb/api/v2/}"
-AWX_USER="${AWX_USER:-ad16118}"
+. "$HERE/awx-target.sh"   # API and AWX_USER: the AWX instance and the AD account, asked
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_CELL_INVENTORY:-WAS AIX}"
 DEPLOY_WF="${AWX_APP_DEPLOY_WORKFLOW:-WAS AIX - Application: deploy}"

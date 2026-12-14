@@ -1521,14 +1521,16 @@ refused deletion, and the applications are named.
 AWX is **hosted elsewhere** — this repository no longer installs it, and nothing in it needs Kubernetes. The scripts in [`ci/awx/`](ci/awx/README.md) declare what AWX holds through its API, from any host that reaches it:
 
 ```sh
-export AWX_API=https://<awx>/api/v2
-export AWX_TOKEN_FILE=~/.awx-token        # optional: a personal access token
+# asked first: the AWX instance (from ci/awx/awx-instances.properties), the AD account, its password
+export AWX_TOKEN_FILE=~/.awx-token        # optional: a personal access token instead of the password
 
 bash ci/awx/apply-cell-workflow.sh        # inventory "WAS AIX", templates 0-8, the workflow, the survey
 bash ci/awx/apply-templates.sh            # the configuration templates 9-23, appended to it
 ```
 
-**Authentication.** A personal access token (AWX: User > Tokens), in a file named by `AWX_TOKEN_FILE`, is preferred: revocable, scoped, and no password typed. It is sent as `Authorization: Bearer` from a `0600` header file. Without it, `AWX_USER`'s password (`admin` by default) is typed at the prompt and written to a `0600` netrc. Either way the secret never reaches a command line, and the temporary directory is made by Python's `tempfile.mkdtemp` and removed on exit.
+**Which AWX, as whom.** There are several AWX instances, each deploying some environments; [`ci/awx/awx-instances.properties`](ci/awx/awx-instances.properties) lists them (`exp` preprod and prod, `fab` dev and val, `tst` test), one `<name>.url` and `<name>.serves` each. Every script asks the instance from that list, then the AD account (`AWX_USER`), then its password; `AWX_INSTANCE` and `AWX_USER` answer in advance, `AWX_API` targets an unlisted AWX. A script run by another asks nothing again. Adding or changing an AWX is an edit of the properties file only.
+
+**Authentication.** A personal access token (AWX: User > Tokens), in a file named by `AWX_TOKEN_FILE`, is preferred: revocable, scoped, and no password typed. It is sent as `Authorization: Bearer` from a `0600` header file. Without it, the AD account's password is typed at the prompt and written to a `0600` netrc. Either way the secret never reaches a command line, and the temporary directory is made by Python's `tempfile.mkdtemp` and removed on exit.
 
 **Network.** Every call is `curl -sS -k --noproxy '*'`: AWX is reached directly — through the site's HTTP proxy the API answers **504 Gateway Timeout** — and its certificate, usually from an internal authority, is accepted unverified. Set `AWX_CA_FILE` to that authority's certificate to verify it instead of `-k`.
 
@@ -3364,14 +3366,16 @@ comme `{clé=valeur, ...}`, la façon dont wsadmin imprime des `Properties` Java
 AWX est **hébergé ailleurs** — ce dépôt ne l'installe plus, et rien n'y demande Kubernetes. Les scripts de [`ci/awx/`](ci/awx/README.md) déclarent ce que contient AWX par son API, depuis n'importe quel hôte qui le joint :
 
 ```sh
-export AWX_API=https://<awx>/api/v2
-export AWX_TOKEN_FILE=~/.awx-token        # optionnel : un jeton d'accès personnel
+# demandés d'abord : l'instance AWX (depuis ci/awx/awx-instances.properties), le compte AD, son mot de passe
+export AWX_TOKEN_FILE=~/.awx-token        # optionnel : un jeton d'accès personnel à la place du mot de passe
 
 bash ci/awx/apply-cell-workflow.sh        # inventaire "WAS AIX", templates 0-8, le workflow, le survey
 bash ci/awx/apply-templates.sh            # les templates de configuration 9-23, ajoutés à sa suite
 ```
 
-**Authentification.** Un jeton d'accès personnel (AWX : Utilisateur > Tokens), dans un fichier désigné par `AWX_TOKEN_FILE`, est préférable : révocable, limité en portée, aucun mot de passe saisi. Il est envoyé en `Authorization: Bearer` depuis un fichier d'en-tête `0600`. Sans lui, le mot de passe de `AWX_USER` (`admin` par défaut) est saisi à l'invite et écrit dans un netrc `0600`. Dans les deux cas le secret n'atteint jamais une ligne de commande, et le répertoire temporaire est créé par `tempfile.mkdtemp` de Python et supprimé à la sortie.
+**Quel AWX, sous quel compte.** Il y a plusieurs instances AWX, chacune déployant certains environnements ; [`ci/awx/awx-instances.properties`](ci/awx/awx-instances.properties) les liste (`exp` preprod et prod, `fab` dev et val, `tst` test), un `<nom>.url` et un `<nom>.serves` chacune. Chaque script demande l'instance dans cette liste, puis le compte AD (`AWX_USER`), puis son mot de passe ; `AWX_INSTANCE` et `AWX_USER` répondent à l'avance, `AWX_API` vise un AWX non listé. Un script lancé par un autre ne redemande rien. Ajouter ou changer un AWX, c'est modifier le seul fichier properties.
+
+**Authentification.** Un jeton d'accès personnel (AWX : Utilisateur > Tokens), dans un fichier désigné par `AWX_TOKEN_FILE`, est préférable : révocable, limité en portée, aucun mot de passe saisi. Il est envoyé en `Authorization: Bearer` depuis un fichier d'en-tête `0600`. Sans lui, le mot de passe du compte AD est saisi à l'invite et écrit dans un netrc `0600`. Dans les deux cas le secret n'atteint jamais une ligne de commande, et le répertoire temporaire est créé par `tempfile.mkdtemp` de Python et supprimé à la sortie.
 
 **Réseau.** Chaque appel est `curl -sS -k --noproxy '*'` : AWX est joint en direct — à travers le proxy HTTP du site, l'API répond **504 Gateway Timeout** — et son certificat, en général émis par une autorité interne, est accepté sans vérification. Renseigner `AWX_CA_FILE` avec le certificat de cette autorité pour le vérifier au lieu de `-k`.
 

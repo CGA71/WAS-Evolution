@@ -4,8 +4,8 @@
 # from it, the fix packs, a deployment manager and a federated node on the
 # same machine, the cluster, its members, all started.
 #
-#   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-cell-workflow.sh          apply
-#   AWX_API=https://<awx>/api/v2 bash ci/awx/apply-cell-workflow.sh --show   the graph
+#   bash ci/awx/apply-cell-workflow.sh          apply
+#   bash ci/awx/apply-cell-workflow.sh --show   the graph
 #
 # AWX is hosted elsewhere; run this from any host that reaches it. The
 # password is typed at the prompt. It is re-runnable: every object is found by
@@ -24,8 +24,7 @@
 set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-API="${AWX_API:-https://awx.cloud-tst.siteb/api/v2/}"
-AWX_USER="${AWX_USER:-ad16118}"
+. "$HERE/awx-target.sh"   # API and AWX_USER: the AWX instance and the AD account, asked
 WORKFLOW="${AWX_CELL_WORKFLOW:-WAS AIX - cell on ServeurAIX}"
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
 INVENTORY="${AWX_CELL_INVENTORY:-WAS AIX}"
