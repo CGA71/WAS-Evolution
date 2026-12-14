@@ -198,6 +198,9 @@ syntax:
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_jvm_start.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_fixpack_dmgr.yml
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/traditional_fixpack_ihs.yml
+    # The cacerts job. Its own inventory holds vault files, which a syntax
+    # check never opens; the group answered is arbitrary here.
+    - ansible-playbook -i inventories/was --syntax-check $COLLECTION/playbooks/traditional_cacerts_update.yml -e target_env_group=SYNTAX
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_install_im.yml -e was_environment=SYNTAX
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_apply_fixpacks.yml -e was_environment=SYNTAX
     - ansible-playbook -i $AIX_INVENTORY --syntax-check $COLLECTION/playbooks/lab_install_was.yml -e was_environment=SYNTAX

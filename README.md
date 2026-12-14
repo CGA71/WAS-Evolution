@@ -1730,6 +1730,21 @@ An IHS profile is an Apache instance. The instances of a server are its IHSPLG e
 
 The CI jobs `jvm-batch` run both scripts against fakes: discovery and heap reading, the stop, the kill of a process that ignores it, the start, the node agent, the Apache instances.
 
+## 27. The WebSphere cacerts: built once, deployed host by host
+
+The JDK truststore of WebSphere (`cacerts`) gets the site's trusted certificates back after every fix pack, which ships a vanilla one. The role [`was_cacerts`](ansible_collections/wasevo/websphere/roles/traditional/was_cacerts/defaults/main.yml) is carried over **unchanged** from the playbook it was validated in. Its tasks are the original ones, line for line.
+
+| Phase | Where | What |
+|---|---|---|
+| `build` | the group's primary host (`was_primary_host`), once | base = the active cacerts when this WAS level's historical backup exists, else the JDK's vanilla one; the certificates imported with IBM `keytool` (an alias already present is left alone), the whole store checked, then fetched into the execution environment with its SHA-256 |
+| `deploy` | every host of the group, **`serial: 1`** | same checksum: `ALREADY_COMPLIANT`, nothing touched. Otherwise: historical backup `cacerts-pre-was-<WAS version>` (made once), a per-job rollback copy, install, checksum and `keytool`. A failure after the copy restores the rollback copy, checks it and stops the job: the hosts after it are left as they were |
+
+**AWX** — job *WAS AIX - cacerts: update* ([`traditional_cacerts_update.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_cacerts_update.yml)), form **Inventory group** (`target_env_group`, [`cacerts-update.json`](ci/awx/surveys/cacerts-update.json)). `deployment_targets` (a list of hosts of that group) goes in the launch variables, to deploy to some hosts only. An AWX *Limit* must keep the primary host. [`ci/awx/apply-cacerts.sh`](ci/awx/apply-cacerts.sh) declares the inventory *WAS AIX cacerts* (from `inventories/cacerts/hosts.yml`) and the template, with the Machine credential and the Vault credential that opens `cacerts_storepass`.
+
+**Inventory** — [`inventories/cacerts/`](inventories/cacerts/README.md): one group per environment, the production split in perimeters, each with its primary host and its own certificates on top of the common ones. The certificate files sit in the role's `files/`. Both are site data: they are not in the public copy. A certificate is added by dropping its file there and listing it, as `alias` + `src`, in the group's `cacerts_env_specific_certs`.
+
+**What changed in the integration, and only that.** The role is addressed as `wasevo.websphere.traditional.was_cacerts`. `target_env_group` has no default any more (it was a hardcoded environment), and a first play refuses a run without it, naming the inventory's groups. The play keeps the escalation it was validated with (`sudo -u was`) through play variables: otherwise the collection's `sudo su - was` (`playbooks/group_vars/all.yml`) would take over. `host_key_checking = False`, which the original `ansible.cfg` set, is now an inventory variable. Job type *Check* is selectable like on every template.
+
 ---
 
 <a name="français"></a>
@@ -3480,3 +3495,18 @@ Le rôle [`jvm_batch`](ansible_collections/wasevo/websphere/roles/traditional/jv
 Un profil IHS est une instance Apache. Les instances d'un serveur sont ses entrées IHSPLG dans `config/<env>.yml` — la liste d'où le fichier réponse est rendu : ce qui est arrêté est exactement ce qui est mis à jour. Chacune est arrêtée par `apachectl -k stop`, tuée au-delà de `ihs_stop_timeout` (ses workers, puis le parent), et démarrée par `apachectl -k start`. En **root** sur ce site (`ihs_control_become_as: root`, [`group_vars/was_servers.yml`](inventories/aix/group_vars/was_servers.yml)) : le processus Apache parent tourne en root et ses workers en `was`, seul root peut donc le signaler.
 
 Le job CI `jvm-batch` exécute les deux scripts contre des simulacres : découverte et lecture du heap, l'arrêt, le kill d'un processus qui l'ignore, le démarrage, le node agent, les instances Apache.
+
+## 27. Le cacerts WebSphere : construit une fois, déployé hôte par hôte
+
+Le magasin de confiance du JDK de WebSphere (`cacerts`) doit retrouver les certificats du site après chaque fix pack, qui en livre un vierge. Le rôle [`was_cacerts`](ansible_collections/wasevo/websphere/roles/traditional/was_cacerts/defaults/main.yml) est repris **sans changement** du playbook dans lequel il a été validé. Ses tâches sont celles d'origine, ligne pour ligne.
+
+| Phase | Où | Quoi |
+|---|---|---|
+| `build` | l'hôte primaire du groupe (`was_primary_host`), une fois | base = le cacerts actif si le backup historique de ce niveau WAS existe, sinon celui du JDK ; certificats importés avec le `keytool` IBM (un alias déjà présent est laissé), magasin contrôlé, puis rapatrié dans l'environnement d'exécution avec son SHA-256 |
+| `deploy` | chaque hôte du groupe, **`serial: 1`** | même empreinte : `ALREADY_COMPLIANT`, rien n'est touché. Sinon : backup historique `cacerts-pre-was-<version WAS>` (créé une fois), copie de rollback propre au job, installation, empreinte et `keytool`. Un échec après la copie restaure la copie de rollback, la contrôle et arrête le job : les hôtes suivants restent tels quels |
+
+**AWX** — job *WAS AIX - cacerts: update* ([`traditional_cacerts_update.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_cacerts_update.yml)), formulaire **Inventory group** (`target_env_group`, [`cacerts-update.json`](ci/awx/surveys/cacerts-update.json)). `deployment_targets` (liste d'hôtes de ce groupe) se passe dans les variables de lancement, pour ne déployer que sur certains hôtes. Un *Limit* AWX doit garder l'hôte primaire. [`ci/awx/apply-cacerts.sh`](ci/awx/apply-cacerts.sh) déclare l'inventaire *WAS AIX cacerts* (depuis `inventories/cacerts/hosts.yml`) et le template, avec le credential Machine et le credential Vault qui ouvre `cacerts_storepass`.
+
+**Inventaire** — [`inventories/cacerts/`](inventories/cacerts/README.md) : un groupe par environnement, la production découpée en périmètres, chacun avec son hôte primaire et ses certificats propres en plus des communs. Les fichiers de certificats sont dans `files/` du rôle. Les deux sont des données de site : ils sont absents de la copie publique. Un certificat s'ajoute en déposant son fichier puis en le listant, en `alias` + `src`, dans `cacerts_env_specific_certs` du groupe.
+
+**Ce que l'intégration a changé, et rien d'autre.** Le rôle s'appelle `wasevo.websphere.traditional.was_cacerts`. `target_env_group` n'a plus de valeur par défaut (c'était un environnement en dur) et un premier play refuse un lancement sans lui, en nommant les groupes de l'inventaire. Le play garde l'escalade avec laquelle il a été validé (`sudo -u was`) par des variables de play : sans elles, le `sudo su - was` de la collection (`playbooks/group_vars/all.yml`) prendrait le dessus. `host_key_checking = False`, que posait l'`ansible.cfg` d'origine, est devenu une variable d'inventaire. Le type de job *Check* est proposé comme sur tous les templates.

@@ -1,0 +1,12 @@
+---
+- name: Valider la phase demandée au rôle was_cacerts
+  ansible.builtin.assert:
+    that:
+    - was_cacerts_phase in ['build', 'deploy']
+    fail_msg: was_cacerts_phase doit valoir 'build' ou 'deploy'.
+- name: Exécuter la phase de construction du cacerts
+  ansible.builtin.include_tasks: build.yml
+  when: was_cacerts_phase == 'build'
+- name: Exécuter la phase de déploiement du cacerts
+  ansible.builtin.include_tasks: deploy.yml
+  when: was_cacerts_phase == 'deploy'

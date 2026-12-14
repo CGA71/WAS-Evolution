@@ -1,0 +1,164 @@
+---
+# ============================================================================
+# Valeurs par défaut et variables techniques du rôle was_cacerts
+#
+# Les variables décrivant les environnements restent dans inventory/group_vars.
+# Les valeurs déclarées ici peuvent être surchargées par l'inventaire,
+# le playbook ou les Extra Variables AWX.
+# ============================================================================
+
+
+# ============================================================================
+# Phase exécutée par le rôle
+#
+# Valeurs autorisées :
+#   - build
+#   - deploy
+# ============================================================================
+
+was_cacerts_phase: build
+
+
+# ============================================================================
+# Groupe d'inventaire ciblé
+#
+# target_env_group est fourni par le formulaire AWX (ou -e en manuel).
+# Aucune valeur par défaut : la collection ne nomme aucun environnement, et le
+# playbook traditional_cacerts_update.yml refuse le lancement sans réponse.
+# ============================================================================
+
+env_group: "{{ target_env_group }}"
+
+
+# ============================================================================
+# Hôte primaire utilisé pendant la phase BUILD
+#
+# was_primary_host est défini dans les group_vars de l'environnement.
+# Le premier hôte du groupe reste utilisé en solution de repli.
+# ============================================================================
+
+primary_host: >-
+  {{
+    was_primary_host
+    | default(groups[env_group][0])
+  }}
+
+
+# ============================================================================
+# Cibles sélectionnées pendant la phase DEPLOY
+#
+# deployment_targets peut être fourni par AWX.
+# En son absence, tous les hôtes du play sont sélectionnés.
+# ============================================================================
+
+selected_deployment_targets: >-
+  {{
+    deployment_targets
+    | default(ansible_play_hosts_all)
+  }}
+
+
+# ============================================================================
+# Identifiant technique du traitement
+#
+# Selon le contexte :
+#   1. identifiant AWX récent ;
+#   2. ancien identifiant Tower ;
+#   3. valeur fixe pour une exécution manuelle.
+# ============================================================================
+
+cacerts_work_id: >-
+  {{
+    awx_job_id
+    | default(
+        tower_job_id
+        | default('manual-cacerts-update')
+      )
+  }}
+
+
+# ============================================================================
+# Workspace de construction sur l'hôte AIX primaire
+# ============================================================================
+
+cacerts_work_base: "/usr/IBM/WebSphere9/certificats/.awx-work"
+
+cacerts_work_dir: >-
+  {{ cacerts_work_base }}/{{ cacerts_work_id }}
+
+cacerts_work_file: >-
+  {{ cacerts_work_dir }}/cacerts.work
+
+cacerts_work_certs_dir: >-
+  {{ cacerts_work_dir }}/certs
+
+
+# ============================================================================
+# Répertoire de staging SSH sur l'hôte primaire
+#
+# Ce staging est utilisé avant la copie des certificats dans le workspace
+# appartenant au compte was.
+# ============================================================================
+
+cacerts_ssh_staging_dir: >-
+  /tmp/awx-cacerts-{{ cacerts_work_id }}
+
+
+# ============================================================================
+# Artifact temporaire dans l'Execution Environment AWX
+#
+# La phase BUILD y récupère le candidat.
+# La phase DEPLOY réutilise ensuite ce même fichier.
+# ============================================================================
+
+controller_artifact_dir: >-
+  /tmp/was-cacerts-artifact-{{ cacerts_work_id }}
+
+controller_artifact_file: >-
+  {{ controller_artifact_dir }}/cacerts.candidate
+
+
+# ============================================================================
+# Workspace de déploiement sur chaque serveur cible
+# ============================================================================
+
+target_work_dir: >-
+  {{ cacerts_work_base }}/deploy-{{ cacerts_work_id }}
+
+rollback_file: >-
+  {{ target_work_dir }}/cacerts.rollback
+
+installation_marker: >-
+  {{ target_work_dir }}/installation.started
+
+
+# ============================================================================
+# Staging SSH utilisé pendant le déploiement
+# ============================================================================
+
+target_ssh_staging_dir: >-
+  /tmp/awx-cacerts-target-{{ cacerts_work_id }}
+
+target_ssh_staging_file: >-
+  {{ target_ssh_staging_dir }}/cacerts.candidate
+
+
+# ============================================================================
+# Commande keytool IBM fournie avec le SDK WebSphere
+# ============================================================================
+
+aix_keytool_cmd: >-
+  {{ was_home }}/java/8.0/jre/bin/keytool
+
+
+# ============================================================================
+# Backup historique associé au niveau de fixpack WebSphere
+#
+# was_fixpack_version est déterminée pendant la phase BUILD et enregistrée
+# comme fact sur localhost afin d'être disponible pendant la phase DEPLOY.
+# ============================================================================
+
+backup_file: >-
+  {{ cacerts_target_dir }}/cacerts-pre-was-{{
+    hostvars['localhost'].was_fixpack_version
+  }}

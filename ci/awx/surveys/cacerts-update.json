@@ -1,0 +1,17 @@
+{
+  "name": "WAS AIX cacerts update",
+  "description": "The inventory group whose WebSphere cacerts is rebuilt on its primary host and deployed host by host.",
+  "spec": [
+    {
+      "question_name": "Inventory group",
+      "question_description": "A group of the cacerts inventory: an environment, or one production perimeter. Its primary host (was_primary_host) builds the candidate; every host of the group receives it, one at a time, unless deployment_targets is passed at launch (a list of hosts of that group).",
+      "variable": "target_env_group",
+      "type": "text",
+      "required": true,
+      "min": 1,
+      "max": 64,
+      "default": "",
+      "choices": ""
+    }
+  ]
+}
