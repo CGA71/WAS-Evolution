@@ -1,8 +1,13 @@
 ---
 # The WebSphere cacerts of an environment: built once, deployed host by host.
 #
-#   ansible-playbook -i inventories/cacerts <this> \
+#   ansible-playbook -i inventories/aix <this> \
 #       -e target_env_group=<group> [-e '{"deployment_targets": ["<host>"]}']
+#
+# <group>: one of the cacerts groups of the inventory - an environment or a
+# production perimeter. The inventory holds other groups too (the cell's
+# dmgr, nodeagents...): a group whose hosts do not all carry
+# cacerts_trusted_certs is refused before anything is touched.
 #
 # AWX "WAS AIX - cacerts: update", form ci/awx/surveys/cacerts-update.json,
 # declared by ci/awx/apply-cacerts.sh.
@@ -43,6 +48,16 @@
           target_env_group "{{ target_env_group | default('') }}" is not a group
           of this inventory. Groups found: {{ groups.keys() | difference(['all', 'ungrouped']) | sort | join(', ') }}.
         quiet: true
+
+    - name: Every host of that group is a host of the cacerts job
+      ansible.builtin.assert:
+        that:
+          - hostvars[item].cacerts_trusted_certs is defined
+        fail_msg: >-
+          {{ item }} (group {{ target_env_group }}) has no cacerts_trusted_certs:
+          it is not a host of the cacerts job. Answer a cacerts group of the inventory.
+        quiet: true
+      loop: "{{ groups[target_env_group] }}"
 
 - name: WAS cacerts - Construire le candidat sur l'AIX primaire
   hosts: '{{ target_env_group }}'

@@ -141,7 +141,7 @@ certificates) : n'écrit rien, affiche le graphe ou les formulaires actuels.
 | `apply-cell-workflow.sh` | inventaire `WAS AIX` et sa source (`inventories/aix/hosts.yml` du projet), templates 0 à 8, workflow `WAS AIX - cell on ServeurAIX` et son graphe ; lance `apply-survey.sh` à la fin | via `apply-survey.sh` |
 | `apply-templates.sh` | templates de configuration 9 à 24, ajoutés en bout de workflow (sur la dernière feuille) | via `apply-survey.sh` |
 | `apply-survey.sh` | le formulaire du workflow et de **chaque template atteint par son graphe**, l'invite *Job type* (Run / Check) | `was-build.json`, `fixpack.json` |
-| `apply-cacerts.sh` | inventaire `WAS AIX cacerts` (source `inventories/cacerts/hosts.yml`), template `WAS AIX - cacerts: update`, planification hebdomadaire optionnelle | `cacerts-update.json`, **complété depuis l'inventaire** (§ 4.5) |
+| `apply-cacerts.sh` | template `WAS AIX - cacerts: update` sur l'inventaire `WAS AIX` (créé par `apply-cell-workflow.sh`, qui passe avant), planification hebdomadaire optionnelle | `cacerts-update.json`, **complété depuis l'inventaire** (§ 4.5) |
 | `apply-fixpack.sh` | fix pack deployment manager, IHS/plugin, come back, arrêt/démarrage JVM par lot, contrôle IHS, audit d'incident, workflow `WAS AIX - Fix pack WAS by JVM batch` (avec cacerts si `AWX_FIXPACK_CACERTS_GROUP`) | plusieurs, **fusionnés** (§ 4.4) |
 | `apply-application-workflows.sh` | workflows `Application: deploy` et `Application: decommission` (avec approbation), inventaire applicatif et portail | `application-deploy.json`, `application-decommission.json` |
 | `apply-certificates.sh` | templates `Certificates - inventory` / `renew` / `portal` d'une organisation, planification quotidienne | — |
@@ -255,16 +255,19 @@ workflow, au lieu d'être recopiée.
 `cacerts-update.json` déclare `target_env_group` en `text`. Avant l'envoi,
 `apply-cacerts.sh` :
 
-1. lit `inventories/cacerts/hosts.yml` avec PyYAML ;
-2. parcourt `all.children` récursivement et retient chaque groupe (sauf `local`
-   et `ungrouped`) ;
+1. lit `inventories/aix/hosts.yml` avec PyYAML ;
+2. y trouve le groupe `cacerts` (`AWX_CACERTS_PARENT_GROUP`) et retient chacun
+   de ses sous-groupes, récursivement : les groupes de la cellule (`dmgr`,
+   `nodeagents`…) n'apparaissent pas ;
 3. transforme la **première question** en `multiplechoice` dont les `choices`
    sont ces groupes, `default` vide.
 
 Un lancement ne peut donc pas viser un groupe qui n'existe pas, et ajouter un
-groupe à l'inventaire suffit pour qu'il apparaisse dans la liste au prochain
+groupe sous `cacerts` suffit pour qu'il apparaisse dans la liste au prochain
 passage du script. Sans PyYAML, la question reste un texte libre (avertissement
-`inventory groups not read`) et c'est le playbook qui refuse un groupe inconnu.
+`inventory groups not read`) et c'est le playbook qui refuse un groupe inconnu,
+ou un groupe dont un hôte n'a pas `cacerts_trusted_certs` (un groupe de la
+cellule).
 
 ### 4.6 Quel formulaire sur quel template
 

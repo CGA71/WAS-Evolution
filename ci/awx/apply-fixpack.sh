@@ -35,10 +35,10 @@
 #   6. the incident audit, a job: security auditing, logs, report by mail:
 #        WAS AIX - Incident audit and analysis         traditional_incident_audit.yml
 #
-# Optional, AWX_FIXPACK_CACERTS_GROUP=<group of inventories/cacerts>: the
+# Optional, AWX_FIXPACK_CACERTS_GROUP=<cacerts group of inventories/aix>: the
 # workflow rebuilds the WebSphere cacerts of that group right after the WAS
 # fix pack, the JVMs still stopped - "WAS AIX - cacerts: update"
-# (apply-cacerts.sh, run first), on its own inventory. The fix pack ships a
+# (apply-cacerts.sh, run first), on the same inventory. The fix pack ships a
 # vanilla cacerts; the JVMs then start with the site's certificates. Without
 # the variable the workflow is unchanged.
 #

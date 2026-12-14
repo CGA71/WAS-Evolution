@@ -76,7 +76,7 @@ was              | family_5_extended.yml                 | -e was_environment=SY
 was              | family_6_management.yml               | -e was_environment=SYNTAX
 was              | traditional_certificates.yml          | -e was_environment=SYNTAX
 was              | traditional_certificate_renewal.yml   | -e was_environment=SYNTAX
-was              | traditional_cacerts_update.yml        | -e target_env_group=SYNTAX
+aix              | traditional_cacerts_update.yml        | -e target_env_group=SYNTAX
 aix              | binaries_mount.yml                    |
 aix              | binaries_unmount.yml                  |
 aix              | binaries_mount_check.yml              |

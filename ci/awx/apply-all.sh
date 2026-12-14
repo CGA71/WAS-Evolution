@@ -84,7 +84,7 @@ phase_text() {
     case "$1" in
         install)      printf '%s' "everything, cacerts included (prerequisites checked first)" ;;
         cell)         printf '%s' "the cell: workflow, templates 0-23, forms" ;;
-        cacerts)      printf '%s' "the cacerts job and its inventory" ;;
+        cacerts)      printf '%s' "the cacerts job, on the WAS AIX inventory" ;;
         fixpack)      printf '%s' "cacerts, then the fix packs (JVM batches, IHS, come back, audit)" ;;
         applications) printf '%s' "application workflows, portal, certificates" ;;
         export)       printf '%s' "awx-transfer.py: this AWX written to a JSON file" ;;

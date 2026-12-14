@@ -4,7 +4,7 @@
   "spec": [
     {
       "question_name": "Inventory group",
-      "question_description": "A group of the cacerts inventory: an environment, or one production perimeter. Its primary host (was_primary_host) builds the candidate. apply-cacerts.sh turns this question into a list of the groups of inventories/cacerts/hosts.yml.",
+      "question_description": "A cacerts group of the inventory: an environment, or one production perimeter. Its primary host (was_primary_host) builds the candidate. apply-cacerts.sh turns this question into a list of the groups under cacerts in inventories/aix/hosts.yml.",
       "variable": "target_env_group",
       "type": "text",
       "required": true,

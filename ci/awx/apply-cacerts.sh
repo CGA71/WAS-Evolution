@@ -1,7 +1,10 @@
 #!/usr/bin/env bash
 # Declare, in AWX, the cacerts job of the site:
 #
-#   inventory  WAS AIX cacerts      inventories/cacerts/hosts.yml, from the project
+#   inventory  WAS AIX              inventories/aix/hosts.yml, made by
+#                                   apply-cell-workflow.sh (run first): the
+#                                   cacerts group and its children are the
+#                                   site's WAS servers by environment
 #   template   WAS AIX - cacerts: update
 #              traditional_cacerts_update.yml - role was_cacerts: the candidate
 #              built on the group's primary host, then deployed host by host
@@ -11,12 +14,13 @@
 #
 # CREDENTIALS. As for every apply-*.sh, none is looked up or attached: the
 # template asks them at launch - the Machine credential of the account that
-# reaches those hosts, and the Vault credential that opens the inventory's
-# vault.yml files (cacerts_storepass). The inventory import does not need the
+# reaches those hosts, and the Vault credential that opens the vault.yml
+# files of group_vars/<group>/ (cacerts_storepass). The inventory import does not need the
 # vault password: encrypted values are imported encrypted and opened by the job.
 #
-# The form: "Inventory group" becomes a list of the groups of hosts.yml, read
-# here, so a launch cannot name a group that does not exist; "Deployment
+# The form: "Inventory group" becomes a list of the groups under cacerts in
+# hosts.yml (AWX_CACERTS_PARENT_GROUP), read here, so a launch cannot name a
+# group that does not exist, nor a group of the cell such as dmgr; "Deployment
 # targets" takes hosts separated by commas, empty for the whole group.
 #
 # A weekly run, optional: AWX_CACERTS_SCHEDULE_GROUP=<group> creates the
@@ -32,8 +36,9 @@ set -euo pipefail
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 . "$HERE/awx-target.sh"   # API and AWX_USER: the AWX instance and the AD account, asked
 PROJECT="${AWX_PROJECT:-WAS Evolution}"
-INVENTORY="${AWX_CACERTS_INVENTORY:-WAS AIX cacerts}"
-INVENTORY_FILE="inventories/cacerts/hosts.yml"
+INVENTORY="${AWX_CELL_INVENTORY:-WAS AIX}"
+INVENTORY_FILE="inventories/aix/hosts.yml"
+PARENT_GROUP="${AWX_CACERTS_PARENT_GROUP:-cacerts}"
 EE_TEMPLATE="${AWX_EE_TEMPLATE:-WAS AIX - 2. Fix packs: Installation Manager}"
 CACERTS_JT="WAS AIX - cacerts: update"
 SCHEDULE_GROUP="${AWX_CACERTS_SCHEDULE_GROUP:-}"
@@ -113,7 +118,6 @@ print(d["id"])')" || die "could not create $name"
 say "AWX objects"
 # ---------------------------------------------------------------------------
 api GET /ping/ >/dev/null || die "cannot reach $API"
-ORG_ID="$(api GET "/organizations/" | py 'import sys,json;print(json.load(sys.stdin)["results"][0]["id"])')"
 PROJECT_ID="$(id_of projects "$PROJECT")"
 [ -n "$PROJECT_ID" ] || die "no project \"$PROJECT\""
 EE_ID=""
@@ -135,20 +139,13 @@ ok "project updated"
 # ---------------------------------------------------------------------------
 say "Inventory"
 # ---------------------------------------------------------------------------
-py 'import json,sys
-print(json.dumps({"name": sys.argv[1], "organization": int(sys.argv[2]),
-  "description": "The hosts of the cacerts job - inventories/cacerts"}))' \
-  "$INVENTORY" "$ORG_ID" > "$BODY"
-INV_ID="$(upsert inventories "$INVENTORY")"
-
-py 'import json,sys
-b = {"name": sys.argv[1] + " from project", "inventory": int(sys.argv[2]),
-     "source": "scm", "source_project": int(sys.argv[3]), "source_path": sys.argv[4],
-     "overwrite": True, "update_on_launch": True}
-if sys.argv[5]:
-    b["execution_environment"] = int(sys.argv[5])
-print(json.dumps(b))' "$INVENTORY" "$INV_ID" "$PROJECT_ID" "$INVENTORY_FILE" "$EE_ID" > "$BODY"
-upsert inventory_sources "$INVENTORY from project" >/dev/null
+# The cell's inventory, sourced from inventories/aix/hosts.yml with update on
+# launch: the cacerts hosts and their group_vars come with it. An inventory
+# "WAS AIX cacerts" left by an earlier version of this script is not used any
+# more and can be deleted in AWX.
+INV_ID="$(id_of inventories "$INVENTORY")"
+[ -n "$INV_ID" ] || die "no inventory \"$INVENTORY\" - run apply-cell-workflow.sh first"
+ok "inventory $INVENTORY (id $INV_ID), from $INVENTORY_FILE"
 
 # ---------------------------------------------------------------------------
 say "Job template"
@@ -185,11 +182,11 @@ print(json.dumps(b))' "$CACERTS_JT" "$COL/traditional_cacerts_update.yml" "$INV_
 JT_ID="$(upsert job_templates "$CACERTS_JT")"
 note "$CACERTS_JT: credentials asked at launch - Machine, and Vault for cacerts_storepass"
 
-# The groups of the inventory, read from hosts.yml, become the choices of
+# The groups under PARENT_GROUP in hosts.yml, read here, become the choices of
 # "Inventory group". Without PyYAML the question stays a free text.
 SURVEY="$WORKDIR/cacerts-update.json"
 py 'import json,sys
-src, out, inv = sys.argv[1:4]
+src, out, inv, parent = sys.argv[1:5]
 spec = json.load(open(src, encoding="utf-8"))
 try:
     import yaml
@@ -198,20 +195,32 @@ except Exception as e:
     print("   --    inventory groups not read (%s): Inventory group stays a text" % e, file=sys.stderr)
     data = None
 groups = []
+def find(node):
+    for name, sub in ((node or {}).get("children") or {}).items():
+        if name == parent:
+            return sub or {}
+        hit = find(sub)
+        if hit is not None:
+            return hit
+    return None
 def walk(node):
     for name, sub in ((node or {}).get("children") or {}).items():
-        if name not in ("local", "ungrouped") and name not in groups:
+        if name not in groups:
             groups.append(name)
         walk(sub)
 if data:
-    walk(data.get("all") or {})
+    top = find(data.get("all") or {})
+    if top is None:
+        print("   --    no group %s in %s: Inventory group stays a text" % (parent, inv), file=sys.stderr)
+    else:
+        walk(top)
 if groups:
     q = spec["spec"][0]
     q["type"] = "multiplechoice"
     q["choices"] = "\n".join(groups)
     q["default"] = ""
 json.dump(spec, open(out, "w", encoding="utf-8"))' \
-    "$HERE/surveys/cacerts-update.json" "$SURVEY" "$HERE/../../$INVENTORY_FILE"
+    "$HERE/surveys/cacerts-update.json" "$SURVEY" "$HERE/../../$INVENTORY_FILE" "$PARENT_GROUP"
 form "job_templates/$JT_ID" "$SURVEY" "$CACERTS_JT"
 
 if [ -n "$SCHEDULE_GROUP" ]; then

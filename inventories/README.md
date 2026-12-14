@@ -10,6 +10,9 @@ inventories/
   aix/        ServeurAIX: one physical AIX server carrying a whole ND cell
               (installation, deployment manager, federated node), and the
               web front of AWX for the certificate portal
+              and, in its group cacerts, the site's WAS servers by
+              environment for the cacerts job (group_vars/cacerts/,
+              group_vars/<group>/)
     config/<env>.yml        what each environment deploys, per server
               (test, dev, val, preprod, prod), loaded from the form
     templates/imcl/         the imcl response files, as Jinja templates
