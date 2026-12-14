@@ -23,7 +23,9 @@ Without a terminal (or to skip the questions) / Sans terminal (ou pour sauter le
 ```sh
 export AWX_TOKEN_FILE=~/.awx-token          # optional: replaces the password / optionnel : remplace le mot de passe
 
-bash ci/awx/apply-all.sh                    # ALL of the below, in order, asked once / TOUT ce qui suit, dans l'ordre, une seule saisie
+bash ci/awx/apply-all.sh                    # phase menu: install (all, cacerts included), cell, cacerts, fixpack, applications, export, import, transfer
+bash ci/awx/apply-all.sh install            # ALL of the below, in order, asked once / TOUT ce qui suit, dans l'ordre, une seule saisie
+bash ci/awx/apply-all.sh transfer           # awx-transfer.py: export from one AWX, dry run then import into another
 bash ci/awx/apply-all.sh --from fixpack     # resume after a failure / reprendre après un échec
 bash ci/awx/apply-all.sh --only cacerts     # some steps only / certaines étapes seulement (--list)
 
@@ -55,5 +57,7 @@ bash ci/awx/promote.sh                      # which version it runs / quelle ver
 **Network / Réseau** — every call is `curl -sS -k --noproxy '*'`. AWX is reached directly: through the site's HTTP proxy its API answers **504 Gateway Timeout**. / Chaque appel est `curl -sS -k --noproxy '*'`. AWX est joint en direct : à travers le proxy HTTP du site, son API répond **504 Gateway Timeout**.
 
 **Secrets** — the token or password never reaches a command line: it is written to a `0600` file (header or netrc) in a temporary directory made by Python's `tempfile.mkdtemp`, removed on exit. No script creates or attaches a credential: they are chosen at launch. / Le jeton ou le mot de passe n'atteint jamais une ligne de commande : il est écrit dans un fichier `0600` (en-tête ou netrc) d'un répertoire temporaire créé par `tempfile.mkdtemp` de Python, supprimé à la sortie. Aucun script ne crée ni ne rattache de credential : elles sont choisies au lancement.
+
+How the scripts, the JSON forms and awx-transfer.py work: [`docs/awx-scripts.md`](../../docs/awx-scripts.md). / Fonctionnement des scripts, des formulaires JSON et d'awx-transfer.py : [`docs/awx-scripts.md`](../../docs/awx-scripts.md).
 
 See README section 20. / Voir la section 20 du README.

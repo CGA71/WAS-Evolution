@@ -44,7 +44,9 @@ passe demandés une seule fois (le mot de passe est vérifié avant la première
 étape) :
 
 ```sh
-bash ci/awx/apply-all.sh                      # toutes les étapes
+bash ci/awx/apply-all.sh                      # menu des phases (Entrée = install)
+bash ci/awx/apply-all.sh install              # toutes les étapes, cacerts compris, prérequis contrôlés
+bash ci/awx/apply-all.sh transfer             # export d'un AWX, import à blanc puis confirmé dans un autre (§ 6)
 bash ci/awx/apply-all.sh --list               # promote cell-workflow templates survey cacerts fixpack application-workflows certificates
 bash ci/awx/apply-all.sh --from fixpack       # reprendre là où un échec a arrêté
 bash ci/awx/apply-all.sh --only survey,cacerts
