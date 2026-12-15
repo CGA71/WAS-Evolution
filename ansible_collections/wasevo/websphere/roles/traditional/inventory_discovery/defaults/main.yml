@@ -1,0 +1,35 @@
+---
+# Inventory discovery: files/discover-hosts.sh run on each server of a list,
+# one hosts.yml built from all of them, delivered to a report host.
+# Playbook: traditional_inventory_discovery.yml.
+
+# The servers: inventory hosts, inventory groups or machine names, separated
+# by commas - the form's "Servers". A host entry of the cell (<server>-dmgr)
+# counts as its machine (ansible_host): each machine is collected once.
+discover_servers: ""
+
+# The WebSphere administrative account wsadmin connects with. Empty: the
+# inventory's was_admin_user / was_admin_password. Empty there too: wsadmin
+# connects without (security off) and, when it cannot, the profile's
+# configuration repository is read instead.
+discover_was_user: ""
+discover_was_password: ""
+
+# Where the products are on the servers - the script's own defaults.
+discover_ihs_home: /usr/IBM/IHS9
+discover_was_home: /usr/IBM/WebSphere9
+
+# Where hosts.yml goes: the hosts of this inventory group, in this directory.
+# The group and the directory are the inventory's (inventories/aix/hosts.yml,
+# group_vars/discover_report.yml); the form can name another directory
+# (survey_discover_report_dir). No machine name and no path here.
+discover_report_hosts: discover_report
+discover_report_dir: ""
+discover_report_file: hosts.yml
+# The report host is written as the connecting account (its own home): no
+# escalation unless asked.
+discover_report_become: false
+
+# The script, shipped with the role. inventories/discover/discover-hosts.sh is
+# the same file, for a run by hand (ci/test-discover-hosts.sh checks it).
+discover_script: "{{ role_path }}/files/discover-hosts.sh"

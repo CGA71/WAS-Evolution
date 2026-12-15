@@ -1865,6 +1865,17 @@ The password is never written: neither in the `.facts` nor in `hosts.yml`. A who
 
 In AWX the selection is the inventory's: the environment through `<env>:&dmgr` as today, a cluster with the limit `cluster_<cluster>`, the IHS servers with `ihs_hosts=ihs`. The names come from the servers, the script composes none of them; `was_environment` is not set in the file, it stays the survey's answer.
 
+**Through AWX: every server of a list, one hosts.yml delivered** — job *WAS AIX - Inventory discovery* ([`traditional_inventory_discovery.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_inventory_discovery.yml), role [`inventory_discovery`](ansible_collections/wasevo/websphere/roles/traditional/inventory_discovery/defaults/main.yml), form [`inventory-discovery.json`](ci/awx/surveys/inventory-discovery.json), declared by [`ci/awx/apply-discover.sh`](ci/awx/apply-discover.sh) or `apply-all.sh discover`). Nothing to copy by hand:
+
+| Play | Where | What |
+|---|---|---|
+| check | controller | the form: **Servers** (inventory hosts, groups or machine names, separated by commas; a `<server>-dmgr` entry counts as its machine, each machine read once), **Environment**, the WebSphere user and password (empty: the inventory's `was_admin_user` / `was_admin_password`), the report host and its directory known |
+| collect | each server, as the WebSphere account | the script, shipped with the role, copied into a private directory, run with `--collect` - the password on its standard input (`--password-stdin`), never on a command line nor in the log - its `<server>.facts` fetched, the directory removed whatever happened |
+| build | controller | `--build`: one `hosts.yml` from every server; the summary in the job's output, and the servers of the list that gave nothing |
+| deliver | the group `discover_report` | `hosts.yml` into `discover_report_dir`, the previous one kept beside it (backup) |
+
+The report host and its directory are the inventory's, not the code's: group `discover_report` in [`inventories/aix/hosts.yml`](inventories/aix/hosts.yml), `discover_report_dir` in [`group_vars/discover_report.yml`](inventories/aix/group_vars/discover_report.yml); the form's *Destination directory* replaces it for one run. It is written as the account of the job's Machine credential, without escalation (`discover_report_become`). The file the role ships and `inventories/discover/discover-hosts.sh` are the same; the test checks it.
+
 The `jvm-batch` step of the CI job `checks` runs it against two fake servers ([`ci/test-discover-hosts.sh`](ci/test-discover-hosts.sh)): a deployment manager whose wsadmin answers, a node read from its repository, an IHS with two instances, a copy in CRLF run with `sh`; the groups, the variables, the environment filter, and that the file parses.
 
 ---
@@ -3755,5 +3766,16 @@ Le mot de passe n'est jamais écrit : ni dans les `.facts`, ni dans `hosts.yml`.
 | `was_servers` | `was_install`, `dmgr`, `nodeagents` | |
 
 Dans AWX la sélection est celle de l'inventaire : l'environnement par `<env>:&dmgr` comme aujourd'hui, un cluster par le limit `cluster_<cluster>`, les serveurs IHS par `ihs_hosts=ihs`. Les noms viennent des serveurs, le script n'en compose aucun ; `was_environment` n'est pas posé dans le fichier, il reste la réponse du formulaire.
+
+**Par AWX : chaque serveur d'une liste, un hosts.yml livré** — job *WAS AIX - Inventory discovery* ([`traditional_inventory_discovery.yml`](ansible_collections/wasevo/websphere/playbooks/traditional_inventory_discovery.yml), rôle [`inventory_discovery`](ansible_collections/wasevo/websphere/roles/traditional/inventory_discovery/defaults/main.yml), formulaire [`inventory-discovery.json`](ci/awx/surveys/inventory-discovery.json), déclaré par [`ci/awx/apply-discover.sh`](ci/awx/apply-discover.sh) ou `apply-all.sh discover`). Rien à copier à la main :
+
+| Play | Où | Quoi |
+|---|---|---|
+| contrôle | contrôleur | le formulaire : **Servers** (hôtes ou groupes de l'inventaire, ou noms de machines, séparés par des virgules ; une entrée `<serveur>-dmgr` vaut sa machine, chaque machine lue une fois), **Environment**, l'utilisateur WebSphere et son mot de passe (vides : `was_admin_user` / `was_admin_password` de l'inventaire), l'hôte de dépôt et son répertoire connus |
+| collecte | chaque serveur, avec le compte WebSphere | le script, livré avec le rôle, copié dans un répertoire privé, lancé en `--collect` - le mot de passe sur son entrée standard (`--password-stdin`), jamais sur une ligne de commande ni dans le journal - son `<serveur>.facts` rapatrié, le répertoire supprimé quoi qu'il arrive |
+| construction | contrôleur | `--build` : un seul `hosts.yml` pour tous les serveurs ; le résumé dans la sortie du job, et les serveurs de la liste qui n'ont rien donné |
+| dépôt | le groupe `discover_report` | `hosts.yml` dans `discover_report_dir`, le précédent gardé à côté (backup) |
+
+L'hôte de dépôt et son répertoire sont ceux de l'inventaire, pas du code : groupe `discover_report` dans [`inventories/aix/hosts.yml`](inventories/aix/hosts.yml), `discover_report_dir` dans [`group_vars/discover_report.yml`](inventories/aix/group_vars/discover_report.yml) ; le *Destination directory* du formulaire le remplace pour un lancement. Il est écrit avec le compte de la credential Machine du job, sans escalade (`discover_report_become`). Le fichier livré par le rôle et `inventories/discover/discover-hosts.sh` sont le même ; le test le vérifie.
 
 L'étape `jvm-batch` du job CI `checks` l'exécute contre deux faux serveurs ([`ci/test-discover-hosts.sh`](ci/test-discover-hosts.sh)) : un gestionnaire de déploiement dont wsadmin répond, un nœud lu dans son dépôt, un IHS à deux instances, une copie en CRLF lancée avec `sh` ; les groupes, les variables, le filtre d'environnement, et que le fichier se lit.

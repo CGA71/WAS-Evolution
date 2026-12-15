@@ -1,0 +1,8 @@
+---
+galaxy_info:
+  role_name: traditional_inventory_discovery
+  author: neo
+  description: "Run discover-hosts.sh on a list of servers, build one hosts.yml (IHS instances, profiles, cell, clusters, members) and deliver it to a report host."
+  license: Apache-2.0
+  min_ansible_version: "2.15"
+dependencies: []

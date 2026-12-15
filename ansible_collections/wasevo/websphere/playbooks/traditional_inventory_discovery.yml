@@ -1,0 +1,58 @@
+---
+# Inventory discovery: what a list of servers carries - IHS instances,
+# profiles, cell, nodes, clusters, members - read on each by
+# discover-hosts.sh, gathered into one hosts.yml, delivered to the report host.
+#
+#   ansible-playbook -i inventories/aix <this> -e was_environment=<ENV> \
+#       -e discover_servers=<server>,<server>,<group>
+#
+# The report host and its directory are the inventory's: group discover_report
+# in inventories/aix/hosts.yml, discover_report_dir in
+# group_vars/discover_report.yml. The WebSphere account: discover_was_user /
+# discover_was_password, else the inventory's was_admin_user /
+# was_admin_password.
+#
+# AWX: "WAS AIX - Inventory discovery" (ci/awx/apply-discover.sh), form
+# surveys/inventory-discovery.json. Role: traditional.inventory_discovery.
+
+- name: Check the form, list the servers
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  any_errors_fatal: true
+  tasks:
+    - name: Check
+      ansible.builtin.include_role:
+        name: wasevo.websphere.traditional.inventory_discovery
+        tasks_from: check.yml
+
+- name: Collect, on each server
+  hosts: discover_targets
+  gather_facts: false
+  tasks:
+    - name: Collect
+      ansible.builtin.include_role:
+        name: wasevo.websphere.traditional.inventory_discovery
+        tasks_from: collect.yml
+
+- name: Build hosts.yml, on the controller
+  hosts: localhost
+  connection: local
+  gather_facts: false
+  become: false
+  tasks:
+    - name: Build
+      ansible.builtin.include_role:
+        name: wasevo.websphere.traditional.inventory_discovery
+        tasks_from: build.yml
+
+- name: Deliver hosts.yml to the report host
+  hosts: "{{ discover_report_hosts | default('discover_report') }}"
+  gather_facts: false
+  become: "{{ discover_report_become | default(false) | bool }}"
+  tasks:
+    - name: Deliver
+      ansible.builtin.include_role:
+        name: wasevo.websphere.traditional.inventory_discovery
+        tasks_from: deliver.yml

@@ -1,0 +1,24 @@
+---
+# On the controller: one hosts.yml from every <server>.facts fetched.
+- name: Build hosts.yml
+  ansible.builtin.command:
+    argv:
+      - sh
+      - "{{ discover_script }}"
+      - --build
+      - -o
+      - "{{ _discover_local.path }}"
+  register: _discover_build
+  changed_when: false
+
+- name: What was found
+  ansible.builtin.debug:
+    msg: "{{ _discover_build.stderr_lines }}"
+
+- name: Servers of the list that gave nothing
+  ansible.builtin.debug:
+    msg: "not in hosts.yml (unreachable or failed): {{ _missing | join(', ') }}"
+  vars:
+    _found: "{{ lookup('ansible.builtin.fileglob', _discover_local.path ~ '/*.facts', wantlist=True) | map('basename') | map('regex_replace', '\\.facts$', '') | map('lower') | list }}"
+    _missing: "{{ _discover_machines | map('regex_replace', '\\..*$', '') | map('lower') | reject('in', _found) | list }}"
+  when: _missing | length > 0

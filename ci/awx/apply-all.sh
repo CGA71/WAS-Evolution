@@ -19,6 +19,7 @@
 #   fixpack       cacerts fixpack - the cacerts job first, so that
 #                 AWX_FIXPACK_CACERTS_GROUP can wire it into the workflow
 #   applications  application-workflows certificates
+#   discover      discover - the inventory discovery job
 #   export        awx-transfer.py export: the AWX chosen written to a JSON file
 #   import        awx-transfer.py import of such a file into the AWX chosen:
 #                 a dry run first, then applied once confirmed
@@ -55,6 +56,8 @@
 #                          AWX_INVENTORY is "WAS AIX" here unless
 #                          AWX_CERT_INVENTORY or AWX_PORTAL_INVENTORY says
 #                          otherwise
+#   discover               inventory discovery: hosts.yml read from a list of
+#                          servers, delivered to the group discover_report
 #
 # Each script keeps its own variables (install.md section 4): set them before
 # running this one and they reach it. The first failure stops the run and
@@ -65,9 +68,9 @@ set -euo pipefail
 
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 
-STEPS="promote cell-workflow templates survey cacerts fixpack application-workflows certificates"
+STEPS="promote cell-workflow templates survey cacerts fixpack application-workflows certificates discover"
 
-PHASES="install cell cacerts fixpack applications export import transfer"
+PHASES="install cell cacerts fixpack applications discover export import transfer"
 phase_steps() {
     case "$1" in
         install)      printf '%s' "$STEPS" ;;
@@ -75,6 +78,7 @@ phase_steps() {
         cacerts)      printf '%s' "cacerts" ;;
         fixpack)      printf '%s' "cacerts fixpack" ;;
         applications) printf '%s' "application-workflows certificates" ;;
+        discover)     printf '%s' "discover" ;;
         export)       printf '%s' "export" ;;
         import)       printf '%s' "import" ;;
         transfer)     printf '%s' "export import" ;;
@@ -87,6 +91,7 @@ phase_text() {
         cacerts)      printf '%s' "the cacerts job, on the WAS AIX inventory" ;;
         fixpack)      printf '%s' "cacerts, then the fix packs (JVM batches, IHS, come back, audit)" ;;
         applications) printf '%s' "application workflows, portal, certificates" ;;
+        discover)     printf '%s' "the inventory discovery job: hosts.yml read from the servers" ;;
         export)       printf '%s' "awx-transfer.py: this AWX written to a JSON file" ;;
         import)       printf '%s' "awx-transfer.py: a JSON file replayed here (dry run, then confirm)" ;;
         transfer)     printf '%s' "export from one AWX, import into another" ;;
@@ -107,7 +112,7 @@ while [ $# -gt 0 ]; do
             printf 'steps:\n'
             for s in $STEPS; do printf '   %s\n' "$s"; done
             exit 0 ;;
-        -h|--help) sed -n '2,68p' "$0"; exit 0 ;;
+        -h|--help) sed -n '2,65p' "$0"; exit 0 ;;
         -*) die "unknown argument \"$1\" (<phase>, --from <step>, --only <step>[,<step>], --list)" ;;
         *)  phase="$1"; shift ;;
     esac

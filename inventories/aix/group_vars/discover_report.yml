@@ -1,0 +1,9 @@
+---
+# The report host of the inventory discovery job: hosts.yml lands in this
+# directory, the previous one kept beside it with a date (copy backup). The
+# form's "Destination directory" overrides it for one run.
+discover_report_dir: /home/aduser01@DWSITEB
+
+# Not one of the AIX WAS servers: the interpreter is discovered rather than
+# group_vars/all's /opt/freeware/bin/python3.
+ansible_python_interpreter: auto_silent

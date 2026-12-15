@@ -1,0 +1,61 @@
+{
+  "name": "WAS AIX inventory discovery",
+  "description": "discover-hosts.sh on each server of the list, one hosts.yml built from all of them, delivered to the report host.",
+  "spec": [
+    {
+      "question_name": "Servers",
+      "question_description": "Inventory hosts, inventory groups or machine names, separated by commas. Each machine is read once.",
+      "variable": "discover_servers",
+      "type": "textarea",
+      "required": true,
+      "min": 1,
+      "max": 4096,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "Environment",
+      "question_description": "The environment these servers belong to: it names their group in hosts.yml. A letter, then letters, digits or _.",
+      "variable": "was_environment",
+      "type": "text",
+      "required": true,
+      "min": 1,
+      "max": 16,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "WebSphere administrative user",
+      "question_description": "wsadmin connects with it. Empty: was_admin_user of the inventory.",
+      "variable": "discover_was_user",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 128,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "Its password",
+      "question_description": "Never written: it reaches the script on its standard input. Empty: was_admin_password of the inventory.",
+      "variable": "discover_was_password",
+      "type": "password",
+      "required": false,
+      "min": 0,
+      "max": 256,
+      "default": "",
+      "choices": ""
+    },
+    {
+      "question_name": "Destination directory",
+      "question_description": "On the report host (group discover_report). Empty: discover_report_dir of the inventory.",
+      "variable": "survey_discover_report_dir",
+      "type": "text",
+      "required": false,
+      "min": 0,
+      "max": 1024,
+      "default": "",
+      "choices": ""
+    }
+  ]
+}

@@ -1,0 +1,6 @@
+---
+# Entered through one task file per play of traditional_inventory_discovery.yml:
+# check | collect | build | deliver.
+- name: This role is entered through one of its task files
+  ansible.builtin.fail:
+    msg: Use the playbook traditional_inventory_discovery.yml.

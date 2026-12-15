@@ -77,6 +77,7 @@ was              | family_6_management.yml               | -e was_environment=SY
 was              | traditional_certificates.yml          | -e was_environment=SYNTAX
 was              | traditional_certificate_renewal.yml   | -e was_environment=SYNTAX
 aix              | traditional_cacerts_update.yml        | -e target_env_group=SYNTAX
+aix              | traditional_inventory_discovery.yml   | -e was_environment=SYNTAX -e discover_servers=SYNTAX
 aix              | binaries_mount.yml                    |
 aix              | binaries_unmount.yml                  |
 aix              | binaries_mount_check.yml              |

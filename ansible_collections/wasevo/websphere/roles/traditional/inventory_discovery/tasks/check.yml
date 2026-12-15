@@ -1,0 +1,65 @@
+---
+# On the controller, before any server is reached: the form's answers, the
+# list of machines, the report host, and a working directory for the results.
+- name: The environment is an answer shaped for a group and a WAS name
+  ansible.builtin.assert:
+    that:
+      - was_environment | default('', true) | string | trim is match('^[A-Za-z][A-Za-z0-9_]*$')
+    fail_msg: "Environment '{{ was_environment | default('') }}': a letter, then letters, digits or _."
+    quiet: true
+
+- name: The servers to collect
+  ansible.builtin.set_fact:
+    _discover_machines: >-
+      {%- set out = [] -%}
+      {%- for n in (discover_servers | string).split(',') | map('trim') | reject('equalto', '') -%}
+      {%-   for h in (groups[n] if n in groups else [n]) -%}
+      {%-     set m = (hostvars[h]['ansible_host'] | default(h, true)) if h in hostvars else h -%}
+      {%-     if m not in out -%}{%- set _ = out.append(m) -%}{%- endif -%}
+      {%-   endfor -%}
+      {%- endfor -%}
+      {{ out }}
+
+- name: At least one server is named
+  ansible.builtin.assert:
+    that:
+      - _discover_machines | length > 0
+    fail_msg: "Servers: inventory hosts, groups or machine names, separated by commas."
+    quiet: true
+
+- name: The report host and its directory are known
+  ansible.builtin.assert:
+    that:
+      - groups[discover_report_hosts] | default([]) | length > 0
+      - _discover_report_dir | length > 0
+      - _discover_report_dir is match('^/')
+    fail_msg: >-
+      hosts.yml goes to the group {{ discover_report_hosts }} of the inventory
+      ({{ groups[discover_report_hosts] | default([]) | join(', ') or 'empty or absent' }}),
+      in discover_report_dir ({{ _discover_report_dir or 'not set' }}, an absolute path):
+      inventories/aix/hosts.yml and group_vars/discover_report.yml, or the form.
+    quiet: true
+  vars:
+    _discover_report_dir: >-
+      {{ survey_discover_report_dir | default('', true) | trim
+         or hostvars[(groups[discover_report_hosts] | default(['']))[0]].discover_report_dir | default('', true) }}
+
+- name: The servers join the group the collection runs on
+  ansible.builtin.add_host:
+    name: "{{ item }}"
+    groups: discover_targets
+  loop: "{{ _discover_machines }}"
+  changed_when: false
+
+- name: A working directory on the controller for the results
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: discover.
+  register: _discover_local
+
+- name: What runs
+  ansible.builtin.debug:
+    msg:
+      - "environment {{ was_environment | upper }}"
+      - "servers     {{ _discover_machines | join(', ') }}"
+      - "report      {{ groups[discover_report_hosts] | join(', ') }}"

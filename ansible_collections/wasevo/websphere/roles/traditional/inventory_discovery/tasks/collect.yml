@@ -1,0 +1,66 @@
+---
+# On each server, as the WebSphere account (playbooks/group_vars/all.yml): the
+# script in a private directory, run with --collect, its <server>.facts
+# fetched to the controller, the directory removed whatever happened.
+- name: A private directory on the server
+  ansible.builtin.tempfile:
+    state: directory
+    prefix: discover.
+  register: _discover_remote
+  become: true
+
+- name: Collect, fetch, clean up
+  become: true
+  block:
+    - name: The script
+      ansible.builtin.copy:
+        src: "{{ discover_script }}"
+        dest: "{{ _discover_remote.path }}/discover-hosts.sh"
+        mode: "0700"
+
+    # The password goes on standard input, never on a command line; no_log
+    # because the invocation, stdin included, would otherwise be logged.
+    - name: Read the server
+      ansible.builtin.command:
+        argv:
+          - sh
+          - "{{ _discover_remote.path }}/discover-hosts.sh"
+          - --collect
+          - -e
+          - "{{ was_environment | string | trim | upper }}"
+          - -u
+          - "{{ discover_was_user | default('', true) or was_admin_user | default('') }}"
+          - -o
+          - "{{ _discover_remote.path }}/out"
+          - --password-stdin
+        stdin: "{{ discover_was_password | default('', true) or was_admin_password | default('') }}"
+      environment:
+        IHS_HOME: "{{ discover_ihs_home }}"
+        WAS_HOME: "{{ discover_was_home }}"
+      register: _discover_run
+      changed_when: false
+      no_log: true
+
+    - name: What the script said
+      ansible.builtin.debug:
+        msg: "{{ _discover_run.stderr_lines }}"
+
+    - name: The facts file
+      ansible.builtin.find:
+        paths: "{{ _discover_remote.path }}/out"
+        patterns: "*.facts"
+      register: _discover_facts
+
+    - name: Fetched to the controller
+      ansible.builtin.fetch:
+        src: "{{ item.path }}"
+        dest: "{{ hostvars['localhost']._discover_local.path }}/"
+        flat: true
+      loop: "{{ _discover_facts.files }}"
+      loop_control:
+        label: "{{ item.path | basename }}"
+  always:
+    - name: Nothing left on the server
+      ansible.builtin.file:
+        path: "{{ _discover_remote.path }}"
+        state: absent

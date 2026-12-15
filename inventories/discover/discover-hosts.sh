@@ -30,6 +30,9 @@
 #   -o DIR    where the .facts files and hosts.yml go
 #             (default: inventory-discovery/ beside the script)
 #   -s ENV    --build only: keep that environment's servers
+#   --password-stdin
+#             read the password from the first line of standard input - for
+#             a playbook, which then never puts it on a command line
 #
 # Paths, the site's, overridable from the environment:
 #   IHS_HOME=/usr/IBM/IHS9  WAS_HOME=/usr/IBM/WebSphere9
@@ -68,7 +71,7 @@ if [ -z "${DISCOVER_BASH:-}" ]; then #
   s="$0" #
   c="${TMPDIR:-/tmp}/discover-hosts.lf.$$" #
   tr -d '\015' < "$0" > "$c" || exit 1 #
-  DISCOVER_SUM="14501415 26584" #
+  DISCOVER_SUM="1365623610 26848" #
   sum=`grep -v '^  DISCOVER_SUM=' "$c" | cksum | awk '{print $1 " " $2}'` #
   if [ "$sum" != "$DISCOVER_SUM" ]; then #
     n=`wc -c < "$c" | awk '{print $1}'` #
@@ -114,6 +117,7 @@ while [ $# -gt 0 ]; do
         -s) SELECT_ENV="${2-}"; shift 2 ;;
         --collect) DO_BUILD="" ; shift ;;
         --build)   DO_COLLECT=""; shift ;;
+        --password-stdin) IFS= read -r WAS_PASS || true; WAS_ADMIN_PASSWORD="$WAS_PASS"; shift ;;
         -h|--help) usage 0 ;;
         *) echo "unknown option: $1" >&2; usage 1 ;;
     esac

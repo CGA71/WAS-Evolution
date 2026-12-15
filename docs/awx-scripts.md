@@ -142,6 +142,7 @@ certificates) : n'écrit rien, affiche le graphe ou les formulaires actuels.
 | `apply-templates.sh` | templates de configuration 9 à 24, ajoutés en bout de workflow (sur la dernière feuille) | via `apply-survey.sh` |
 | `apply-survey.sh` | le formulaire du workflow et de **chaque template atteint par son graphe**, l'invite *Job type* (Run / Check) | `was-build.json`, `fixpack.json` |
 | `apply-cacerts.sh` | template `WAS AIX - cacerts: update` sur l'inventaire `WAS AIX` (créé par `apply-cell-workflow.sh`, qui passe avant), planification hebdomadaire optionnelle | `cacerts-update.json`, **complété depuis l'inventaire** (§ 4.5) |
+| `apply-discover.sh` | template `WAS AIX - Inventory discovery` sur l'inventaire `WAS AIX` : `discover-hosts.sh` sur une liste de serveurs, un `hosts.yml` déposé sur le groupe `discover_report` | `inventory-discovery.json` |
 | `apply-fixpack.sh` | fix pack deployment manager, IHS/plugin, come back, arrêt/démarrage JVM par lot, contrôle IHS, audit d'incident, workflow `WAS AIX - Fix pack WAS by JVM batch` (avec cacerts si `AWX_FIXPACK_CACERTS_GROUP`) | plusieurs, **fusionnés** (§ 4.4) |
 | `apply-application-workflows.sh` | workflows `Application: deploy` et `Application: decommission` (avec approbation), inventaire applicatif et portail | `application-deploy.json`, `application-decommission.json` |
 | `apply-certificates.sh` | templates `Certificates - inventory` / `renew` / `portal` d'une organisation, planification quotidienne | — |
@@ -284,6 +285,7 @@ cellule).
 | `ihs-control.json` | `ihs_action`, `ihs_instances`, `was_environment`, `model_allow_production` | `IHS: status, stop, start, restart` |
 | `incident-audit.json` | action, serveur, application, période, envoi | `Incident audit and analysis` |
 | `cacerts-update.json` | `target_env_group` (liste des groupes), `deployment_targets` | `cacerts: update` |
+| `inventory-discovery.json` | `discover_servers`, `was_environment`, `discover_was_user`, `discover_was_password` (type password), `survey_discover_report_dir` | `Inventory discovery` |
 | `application-deploy.json` | `was_environment`, `application_name`, `application_force_reinstall` | workflow `Application: deploy` |
 | `application-decommission.json` | `was_environment`, `application_name`, retrait cluster / nœud / profil | workflow `Application: decommission` |
 

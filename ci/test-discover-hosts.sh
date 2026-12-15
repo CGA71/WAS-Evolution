@@ -41,6 +41,10 @@ XML
 sum=$(grep -v '^  DISCOVER_SUM=' "$D" | cksum | awk '{print $1 " " $2}')
 grep -q "^  DISCOVER_SUM=\"$sum\" #\$" "$D" || fail "DISCOVER_SUM is stale: set   DISCOVER_SUM=\"$sum\" #   in $D"
 
+# The role ships the same file: a run by hand and the AWX job read alike.
+cmp -s "$D" "$HERE/../ansible_collections/wasevo/websphere/roles/traditional/inventory_discovery/files/discover-hosts.sh" \
+    || fail "roles/traditional/inventory_discovery/files/discover-hosts.sh differs from $D: copy it there"
+
 # A truncated copy - a paste that lost lines - stops with its size, before
 # any syntax error.
 head -300 "$D" > "$T/cut.sh"
@@ -88,8 +92,9 @@ echo $! > "$T/httpd.pid"
 
 # --- srvb: node, wsadmin fails -> configuration repository -------------------
 B="$T/srvb"
-profile "$B" Node2T CellT Node2T NODE_AGENT '#!/bin/sh
-echo "WASX7023E: Error creating SOAP connection"; exit 1'
+profile "$B" Node2T CellT Node2T NODE_AGENT "#!/bin/sh
+echo \"\$*\" > '$T/ws.args'
+echo 'WASX7023E: Error creating SOAP connection'; exit 1"
 mkdir -p "$B/WebSphere9/AppServer/profiles/Node2T/config/cells/CellT/clusters/ClT"
 cat > "$B/WebSphere9/AppServer/profiles/Node2T/config/cells/CellT/clusters/ClT/cluster.xml" <<'XML'
 <?xml version="1.0" encoding="UTF-8"?>
@@ -106,8 +111,12 @@ run() {   # run <root> <host> <env> <args...>
 }
 
 run "$A" srva.example ENVONE --collect 2> "$T/a.err" || { cat "$T/a.err"; fail "collect srva"; }
-run "$B" srvb.example envone            2> "$T/b.err" || { cat "$T/b.err"; fail "collect+build srvb"; }
+# srvb as the playbook runs it: the password on standard input.
+echo "fromstdin" | IHS_HOME="$B/IHS9" WAS_HOME="$B/WebSphere9" DISCOVER_HOSTNAME=srvb.example \
+    sh "$D" -e envone -u wasadmin -o "$T/out" --password-stdin 2> "$T/b.err" || { cat "$T/b.err"; fail "collect+build srvb"; }
 Y="$T/out/hosts.yml"
+grep -q -- '-user wasadmin -password fromstdin' "$T/ws.args" || fail "the password read on stdin did not reach wsadmin"
+grep -q 'fromstdin' "$T"/out/*.facts && fail "the stdin password was written"
 
 has() { grep -q -- "$1" "$Y" || fail "hosts.yml lacks: $1"; }
 has '^    envone:'

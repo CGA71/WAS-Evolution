@@ -1,0 +1,23 @@
+---
+# On the report host: hosts.yml into its directory, the previous one kept
+# beside it (backup), then the working directory of the controller removed.
+- name: Deliver hosts.yml
+  ansible.builtin.copy:
+    src: "{{ hostvars['localhost']._discover_local.path }}/hosts.yml"
+    dest: "{{ _dir }}/{{ discover_report_file }}"
+    mode: "0644"
+    backup: true
+  vars:
+    _dir: "{{ survey_discover_report_dir | default('', true) | trim or discover_report_dir }}"
+  register: _discover_delivered
+
+- name: Where it is
+  ansible.builtin.debug:
+    msg: "{{ inventory_hostname }}:{{ _discover_delivered.dest }}"
+
+- name: The controller's working directory goes
+  ansible.builtin.file:
+    path: "{{ hostvars['localhost']._discover_local.path }}"
+    state: absent
+  delegate_to: localhost
+  run_once: true
