@@ -49,17 +49,27 @@
 # hosts.yml (was_cell_source).
 #
 # Started with sh, so that a copy that went through Windows still runs: the
-# lines below, each ending in a comment that swallows a carriage return, find
+# lines below - plain Bourne shell that the AIX ksh parses (if, backquotes,
+# no nested $( ) inside a case) - each ending in a comment that swallows a
+# carriage return, find
 # bash (PATH, /usr/bin, /opt/freeware/bin), strip any carriage return into a
 # temporary copy, and run that copy with bash. No GNU option, no mktemp.
-case "${DISCOVER_BASH:-}" in '') #
-  for b in "$(command -v bash 2>/dev/null)" /usr/bin/bash /opt/freeware/bin/bash /bin/bash; do [ -n "$b" ] && [ -x "$b" ] && break; b=""; done #
-  [ -n "$b" ] || { echo "discover-hosts: bash not found (PATH, /usr/bin, /opt/freeware/bin)" >&2; exit 1; } #
-  DISCOVER_DIR=$(cd "$(dirname "$0")" && pwd) || exit 1; s="$0" #
-  c="${TMPDIR:-/tmp}/discover-hosts.lf.$$"; tr -d '\015' < "$0" > "$c" || exit 1 #
+if [ -z "${DISCOVER_BASH:-}" ]; then #
+  b=`command -v bash 2>/dev/null` #
+  for x in /usr/bin/bash /opt/freeware/bin/bash /bin/bash; do #
+    if [ -z "$b" ] && [ -x "$x" ]; then b="$x"; fi #
+  done #
+  if [ -z "$b" ]; then echo "discover-hosts: bash not found (PATH, /usr/bin, /opt/freeware/bin)" >&2; exit 1; fi #
+  d=`dirname "$0"` #
+  DISCOVER_DIR=`cd "$d" && pwd` #
+  s="$0" #
+  c="${TMPDIR:-/tmp}/discover-hosts.lf.$$" #
+  tr -d '\015' < "$0" > "$c" || exit 1 #
   if cmp -s "$0" "$c"; then rm -f "$c"; else s="$c"; DISCOVER_LF_COPY="$c"; export DISCOVER_LF_COPY; fi #
-  DISCOVER_BASH="$b"; export DISCOVER_BASH DISCOVER_DIR; exec "$b" "$s" "$@" ;; #
-esac #
+  DISCOVER_BASH="$b" #
+  export DISCOVER_BASH DISCOVER_DIR #
+  exec "$b" "$s" "$@" #
+fi #
 # From here on: bash, with LF line endings.
 
 set -u
