@@ -69,13 +69,21 @@ echo "@@MEMBER|CellT|ClT|Node1T|ClT_Node1T_01"
 echo "@@MEMBER|CellT|ClT|Node2T|ClT_Node2T_01"'
 profile "$A" Node1T CellT Node1T NODE_AGENT '#!/bin/sh
 exit 1'
-mkdir -p "$A/IHS9/bin" "$A/IHS9/SITEA/conf" "$A/IHS9/SITEB/conf"
-: > "$A/IHS9/bin/apachectl"; chmod +x "$A/IHS9/bin/apachectl"
+# IHS as the site lays it out: /usr/IBM/IHS9 a parent, ordinary directories
+# (logs, ssl) beside one binary installation per instance.
+mkdir -p "$A/IHS9/logs" "$A/IHS9/ssl"
+for i in SITEA SITEB; do
+    mkdir -p "$A/IHS9/$i/bin" "$A/IHS9/$i/conf"
+    : > "$A/IHS9/$i/bin/apachectl"
+done
+mkdir -p "$A/IHS9/SITEA/properties/version"
+printf '<product><id>IHS</id><version>9.0.5.21</version></product>\n' > "$A/IHS9/SITEA/properties/version/IHS.product"
+printf '#!/bin/sh\necho "Name                  IBM HTTP Server"\necho "Version               9.0.5.14"\n' > "$A/IHS9/SITEB/bin/versioninfo.sh"
 printf 'Listen 80\nListen 0.0.0.0:443\n' > "$A/IHS9/SITEA/conf/httpd.conf"
 printf 'Listen 8080\n' > "$A/IHS9/SITEB/conf/httpd.conf"
-# A process whose arguments look like a running SITEA httpd.
-cp /bin/sleep "$A/IHS9/bin/httpd"
-"$A/IHS9/bin/httpd" 600 -d "$A/IHS9/SITEA" -k start 2>/dev/null &
+# A process whose arguments look like SITEA's running httpd.
+cp /bin/sleep "$A/IHS9/SITEA/bin/httpd"
+"$A/IHS9/SITEA/bin/httpd" 600 -k start 2>/dev/null &
 echo $! > "$T/httpd.pid"
 
 # --- srvb: node, wsadmin fails -> configuration repository -------------------
@@ -106,6 +114,9 @@ has '^    envone:'
 has '^        srva:'
 has 'ihs_instances: ".*SITEA,.*SITEB"'
 grep -A3 '"SITEA":' "$Y" | grep -q 'listen: "80,443"' || fail "SITEA ports"
+grep -A5 '"SITEA":' "$Y" | grep -q 'version: "9.0.5.21"' || fail "SITEA version (IHS.product)"
+grep -A5 '"SITEB":' "$Y" | grep -q 'version: "9.0.5.14"' || fail "SITEB version (versioninfo.sh)"
+grep -q '"logs":\|"ssl":\|IHS9/logs\|IHS9/ssl' "$Y" && fail "logs or ssl taken for an instance"
 # The running state needs ps -eo args (AIX, Linux; not Git Bash).
 if ps -eo args > /dev/null 2>&1; then
     grep -A4 '"SITEA":' "$Y" | grep -q 'state: "started"' || fail "SITEA running"

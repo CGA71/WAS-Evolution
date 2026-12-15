@@ -1844,7 +1844,7 @@ The environment is an **open answer**, checked for its shape only (a letter, the
 
 | What | Read from |
 |---|---|
-| IHS instances | `IHS_HOME` itself and each `IHS_HOME/<instance>` holding a `conf/httpd*.conf`, plus the conf of each running `httpd` (`-d`/`-f`): name, directory, conf, `Listen` ports, started/stopped |
+| IHS instances | an instance is a binary installation: a directory holding `bin/versioninfo.sh` (or `bin/apachectl`) - `IHS_HOME` itself, and each directory directly under it (`/usr/IBM/IHS9/<instance>`); the ordinary directories beside them (`logs`, `ssl`...) are skipped. For each: name, directory, `conf/httpd.conf`, `Listen` ports, started/stopped (its own `bin/httpd` running), version (`properties/version/IHS.product`, else `version.signature`, else `versioninfo.sh`) |
 | Profiles | `profiles/*/bin/setupCmdLine.sh` (cell, node) and the node's `serverindex.xml` (deployment manager, node agent or standalone) |
 | Cell, nodes, clusters, members | **wsadmin**, connected with the user and password given, from the deployment manager profile when the server has one (it sees the whole cell), with each server's state. When wsadmin cannot connect, the profile's configuration repository (`config/cells/<cell>/...`) gives the same objects without the state; `was_cell_source` says which was used |
 
@@ -3735,7 +3735,7 @@ L'environnement est une **réponse ouverte**, dont seule la forme est contrôlé
 
 | Quoi | Lu dans |
 |---|---|
-| Instances IHS | `IHS_HOME` lui-même et chaque `IHS_HOME/<instance>` qui contient un `conf/httpd*.conf`, plus la conf de chaque `httpd` en cours (`-d`/`-f`) : nom, répertoire, conf, ports `Listen`, démarrée/arrêtée |
+| Instances IHS | une instance est une installation binaire : un répertoire qui contient `bin/versioninfo.sh` (ou `bin/apachectl`) - `IHS_HOME` lui-même, et chaque répertoire juste en dessous (`/usr/IBM/IHS9/<instance>`) ; les répertoires ordinaires à côté (`logs`, `ssl`...) sont ignorés. Pour chacune : nom, répertoire, `conf/httpd.conf`, ports `Listen`, démarrée/arrêtée (son propre `bin/httpd` en cours), version (`properties/version/IHS.product`, sinon `version.signature`, sinon `versioninfo.sh`) |
 | Profils | `profiles/*/bin/setupCmdLine.sh` (cellule, nœud) et le `serverindex.xml` du nœud (gestionnaire de déploiement, node agent ou autonome) |
 | Cellule, nœuds, clusters, membres | **wsadmin**, connecté avec l'utilisateur et le mot de passe saisis, depuis le profil du gestionnaire de déploiement quand le serveur en a un (il voit toute la cellule), avec l'état de chaque serveur. Quand wsadmin ne peut pas se connecter, le dépôt de configuration du profil (`config/cells/<cellule>/...`) donne les mêmes objets sans l'état ; `was_cell_source` dit lequel a servi |
 

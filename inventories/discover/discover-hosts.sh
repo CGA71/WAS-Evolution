@@ -68,7 +68,7 @@ if [ -z "${DISCOVER_BASH:-}" ]; then #
   s="$0" #
   c="${TMPDIR:-/tmp}/discover-hosts.lf.$$" #
   tr -d '\015' < "$0" > "$c" || exit 1 #
-  DISCOVER_SUM="913163456 26421" #
+  DISCOVER_SUM="14501415 26584" #
   sum=`grep -v '^  DISCOVER_SUM=' "$c" | cksum | awk '{print $1 " " $2}'` #
   if [ "$sum" != "$DISCOVER_SUM" ]; then #
     n=`wc -c < "$c" | awk '{print $1}'` #
@@ -178,44 +178,47 @@ ask_credentials() {
     fi
 }
 
-# Every IHS instance of IHS_HOME: the home itself when it has a conf/httpd.conf
-# (the single-instance server), each directory under it that has one (the
-# layout ihs_instances already names, /usr/IBM/IHS9/<instance>), every
-# conf/httpd*.conf beside them, and whatever conf a running httpd was started
-# with. One line each: IHS|name|directory|conf|ports|state.
+# The IHS instances. An instance is an IHS binary installation: a directory
+# holding bin/versioninfo.sh (or bin/apachectl). IHS_HOME is looked at
+# itself (a server with one installation in /usr/IBM/IHS9) and each directory
+# directly under it (/usr/IBM/IHS9/<instance>, one installation each); the
+# ordinary directories beside them - logs, ssl... - have no bin/ and are
+# skipped. One line each: IHS|name|directory|conf|ports|state|version.
 collect_ihs() {
-    local d c name ports state running seen=" "
-    [ -f "$IHS_HOME/bin/apachectl" ] || [ -f "$IHS_HOME/bin/httpd" ] || return 0
-    echo "IHS_HOME|$IHS_HOME"
-    running="$(ps -eo args 2>/dev/null | grep "$IHS_HOME/bin/httpd" | grep -v grep)"
-
-    { for d in "$IHS_HOME" "$IHS_HOME"/*; do
-          [ -d "$d/conf" ] || continue
-          for c in "$d"/conf/httpd*.conf; do [ -f "$c" ] && echo "$d|$c"; done
-      done
-      # httpd -d <dir> [-f <conf>] of the running processes.
-      printf '%s\n' "$running" | awk '{
-          d=""; f="";
-          for (i=1;i<=NF;i++) { if ($i=="-d") d=$(i+1); if ($i=="-f") f=$(i+1) }
-          if (d=="" && f=="") next
-          if (f=="") f="conf/httpd.conf"
-          if (substr(f,1,1)!="/" && d!="") f=d "/" f
-          if (d=="") { d=f; sub(/\/conf\/[^\/]*$/, "", d) }
-          print d "|" f
-      }'
-    } | while IFS='|' read -r d c; do
-        [ -f "$c" ] || continue
-        case "$seen" in *" $c "*) continue ;; esac
-        seen="$seen$c "
-        if [ "$c" = "$d/conf/httpd.conf" ]; then name="${d##*/}"; else name="${c##*/}"; name="${name%.conf}"; fi
-        ports="$(awk 'tolower($1)=="listen"{p=$2; sub(/.*:/,"",p); printf "%s%s", s, p; s=","}' "$c")"
+    local d c name ports state version running found=""
+    [ -d "$IHS_HOME" ] || return 0
+    running="$(ps -eo args 2>/dev/null | grep '/bin/httpd' | grep -v grep)"
+    for d in "$IHS_HOME" "$IHS_HOME"/*; do
+        [ -d "$d" ] || continue
+        [ -f "$d/bin/versioninfo.sh" ] || [ -f "$d/bin/apachectl" ] || continue
+        [ -n "$found" ] || echo "IHS_HOME|$IHS_HOME"
+        found=1
+        name="${d##*/}"
+        c="$d/conf/httpd.conf"
+        ports=""
+        if [ -f "$c" ]; then
+            ports="$(awk 'tolower($1)=="listen"{p=$2; sub(/.*:/,"",p); printf "%s%s", s, p; s=","}' "$c")"
+        else
+            c=""
+        fi
         state=stopped
-        case "$running" in
-            *"$c"*) state=started ;;
-            *"-d $d "*|*"-d $d") [ "$c" = "$d/conf/httpd.conf" ] && state=started ;;
-        esac
-        echo "IHS|$name|$d|$c|$ports|$state"
+        case "$running" in *"$d/bin/httpd"*) state=started ;; esac
+        version="$(ihs_version "$d")"
+        echo "IHS|$name|$d|$c|$ports|$state|$version"
     done
+}
+
+# The version of one installation: properties/version/IHS.product, else
+# version.signature, else what bin/versioninfo.sh says.
+ihs_version() {
+    local v=""
+    [ -f "$1/properties/version/IHS.product" ] &&
+        v="$(sed -n 's/.*<version>\([^<]*\)<\/version>.*/\1/p' "$1/properties/version/IHS.product" | head -1)"
+    [ -z "$v" ] && [ -f "$1/version.signature" ] &&
+        v="$(sed -n '1s/^[^/]*\/\([^ ]*\).*/\1/p' "$1/version.signature")"
+    [ -z "$v" ] && [ -f "$1/bin/versioninfo.sh" ] &&
+        v="$(sh "$1/bin/versioninfo.sh" 2>/dev/null </dev/null | awk '$1=="Version" && $2 ~ /^[0-9]/ {print $2; exit}')"
+    printf '%s' "$v"
 }
 
 # The profiles: PROFILE|name|path|DMGR|NODEAGENT|STANDALONE|OTHER|cell|node.
@@ -386,7 +389,7 @@ build() {
     skip || h == "" { next }
     $1 == "WAS"      { washome[h] = $2 }
     $1 == "IHS_HOME" { ihshome[h] = $2 }
-    $1 == "IHS"      { n = ++ihsN[h]; iname[h, n] = $2; idir[h, n] = $3; iconf[h, n] = $4; iports[h, n] = $5; istate[h, n] = $6 }
+    $1 == "IHS"      { n = ++ihsN[h]; iname[h, n] = $2; idir[h, n] = $3; iconf[h, n] = $4; iports[h, n] = $5; istate[h, n] = $6; iver[h, n] = $7 }
     $1 == "PROFILE"  { n = ++prN[h]; pname[h, n] = $2; ppath[h, n] = $3; ptype[h, n] = $4; pcell[h, n] = $5; pnode[h, n] = $6 }
     $1 == "CELL"     { if (!($2 in cenv)) { cenv[$2] = henv[h]; csrc[$2] = $3; cells = addl(cells, $2) } else if ($3 == "wsadmin") csrc[$2] = $3 }
     $1 == "NODE"     { k = $2 SUBSEP $3; if (!(k in nhost)) { nhost[k] = $4; nodes[$2] = addl(nodes[$2], $3) } }
@@ -444,10 +447,10 @@ build() {
                 for (i = 1; i <= ihsN[h]; i++) {
                     hv(h, "  " q(iname[h, i]) ":")
                     hv(h, "    dir: " q(idir[h, i])); hv(h, "    conf: " q(iconf[h, i]))
-                    hv(h, "    listen: " q(iports[h, i])); hv(h, "    state: " q(istate[h, i]))
-                    say("  IHS        " iname[h, i] "  (" idir[h, i] ", listen " iports[h, i] ", " istate[h, i] ")")
+                    hv(h, "    listen: " q(iports[h, i])); hv(h, "    state: " q(istate[h, i])); hv(h, "    version: " q(iver[h, i]))
+                    say("  IHS        " iname[h, i] "  " iver[h, i] "  (" idir[h, i] ", listen " iports[h, i] ", " istate[h, i] ")")
                 }
-                if (ihsN[h] == 0) say("  IHS        installed in " ihshome[h] ", no instance found")
+                if (ihsN[h] == 0) say("  IHS        no instance in " ihshome[h])
             }
             # the profiles
             for (i = 1; i <= prN[h]; i++) {
