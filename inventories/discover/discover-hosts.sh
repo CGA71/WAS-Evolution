@@ -74,6 +74,9 @@ fi #
 
 set -u
 
+# The clean copy goes whatever the exit: -h, a refusal, an error, the end.
+trap '[ -n "${DISCOVER_LF_COPY:-}" ] && rm -f "$DISCOVER_LF_COPY"' 0
+
 IHS_HOME="${IHS_HOME:-/usr/IBM/IHS9}"
 WAS_HOME="${WAS_HOME:-/usr/IBM/WebSphere9}"
 WAS_PROFILE="${WAS_PROFILE:-$WAS_HOME/AppServer/profiles}"
@@ -125,7 +128,7 @@ mkdir -p "$OUT_DIR" || die "cannot create $OUT_DIR"
 
 TMP="${TMPDIR:-/tmp}/discover-hosts.$$"
 ( umask 077; mkdir "$TMP" ) || die "cannot create $TMP"
-trap 'rm -rf "$TMP"; [ -n "${DISCOVER_LF_COPY:-}" ] && rm -f "$DISCOVER_LF_COPY"' 0
+trap 'rm -rf "$TMP"; [ -n "${DISCOVER_LF_COPY:-}" ] && rm -f "$DISCOVER_LF_COPY"' 0  # replaces the one above
 trap 'exit 130' INT TERM
 
 # ---------------------------------------------------------------------------

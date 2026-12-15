@@ -30,7 +30,7 @@ profile() {
     printf '%s\n' "$6" > "$p/bin/wsadmin.sh"; chmod +x "$p/bin/wsadmin.sh"
     cat > "$p/config/cells/$3/nodes/$4/serverindex.xml" <<XML
 <?xml version="1.0" encoding="UTF-8"?>
-<serverindex:ServerIndex xmi:version="2.0" xmi:id="ServerIndex_1" hostName="$1.example">
+<serverindex:ServerIndex xmi:version="2.0" xmi:id="ServerIndex_1" hostName="${1##*/}.example">
   <serverEntries xmi:id="ServerEntry_1" serverDisplayName="x" serverName="$5" serverType="$5"/>
 </serverindex:ServerIndex>
 XML
@@ -138,7 +138,8 @@ cp "$T/out/srva.facts" "$T/out/srvb.facts" "$T/crlf/" 2>/dev/null; mkdir "$T/crl
 [ -f "$T/crlf/inventory-discovery/hosts.yml" ] || fail "results not beside the script"
 od -c "$T/crlf/inventory-discovery/hosts.yml" | grep -q '\\r' && fail "carriage return in hosts.yml"
 ls "${TMPDIR:-/tmp}"/discover-hosts.lf.* > /dev/null 2>&1 && fail "the clean copy was left behind"
-sh "$D" -h | grep -q 'HOW TO RUN IT' || fail "-h"
+sh "$T/crlf/discover-hosts.sh" -h | grep -q 'HOW TO RUN IT' || fail "-h"
+ls "${TMPDIR:-/tmp}"/discover-hosts.lf.* > /dev/null 2>&1 && fail "-h left the clean copy behind"
 
 # Parses, and as an inventory when Ansible is there.
 sh "$D" --build -o "$T/out" 2>/dev/null
