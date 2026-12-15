@@ -116,11 +116,28 @@ fi
 # The project first: a template naming a playbook pushed after the project's
 # last update is refused as "Playbook not found".
 UPDATE_ID="$(api POST "/projects/$PROJECT_ID/update/" | py 'import sys,json;print(json.load(sys.stdin).get("id",""))')"
-for _ in $(seq 1 60); do
+st=""
+for _ in $(seq 1 90); do
     st="$(api GET "/project_updates/$UPDATE_ID/" | py 'import sys,json;print(json.load(sys.stdin).get("status",""))')"
     case "$st" in successful) break ;; failed|error|canceled) die "project update $st" ;; *) sleep 2 ;; esac
 done
-ok "project updated"
+[ "$st" = "successful" ] || die "the project update did not finish in 180s (status $st) - run this script again"
+api GET "/projects/$PROJECT_ID/" | py 'import sys,json
+d = json.load(sys.stdin)
+print("   ok    project %s: %s, branch %s, commit %s" % (d["name"], d.get("scm_url",""),
+      d.get("scm_branch") or "(default)", (d.get("scm_revision") or "?")[:12]))'
+
+# The playbook must be in what AWX just pulled: say so plainly when it is not,
+# instead of the API's bare "Playbook not found for project".
+if ! api GET "/projects/$PROJECT_ID/playbooks/" \
+     | py 'import sys,json; sys.exit(0 if sys.argv[1] in json.load(sys.stdin) else 1)' \
+          "$COL/traditional_inventory_discovery.yml"; then
+    die "$COL/traditional_inventory_discovery.yml is not in the repository and branch shown above.
+         Commit and push it there - with the role roles/traditional/inventory_discovery,
+         inventories/aix/hosts.yml and inventories/aix/group_vars/discover_report.yml -
+         then run this script again."
+fi
+ok "playbook $COL/traditional_inventory_discovery.yml present in the project"
 
 # ---------------------------------------------------------------------------
 say "Inventory"
