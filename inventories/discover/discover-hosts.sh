@@ -53,7 +53,10 @@
 # no nested $( ) inside a case) - each ending in a comment that swallows a
 # carriage return, find
 # bash (PATH, /usr/bin, /opt/freeware/bin), strip any carriage return into a
-# temporary copy, and run that copy with bash. No GNU option, no mktemp.
+# temporary copy, check the copy against DISCOVER_SUM (the cksum of this file
+# without that line: a truncated paste stops here with its size, instead of a
+# syntax error 200 lines further), and run it with bash. No GNU option, no
+# mktemp. After any change: sh ci/test-discover-hosts.sh prints the new sum.
 if [ -z "${DISCOVER_BASH:-}" ]; then #
   b=`command -v bash 2>/dev/null` #
   for x in /usr/bin/bash /opt/freeware/bin/bash /bin/bash; do #
@@ -65,6 +68,15 @@ if [ -z "${DISCOVER_BASH:-}" ]; then #
   s="$0" #
   c="${TMPDIR:-/tmp}/discover-hosts.lf.$$" #
   tr -d '\015' < "$0" > "$c" || exit 1 #
+  DISCOVER_SUM="913163456 26421" #
+  sum=`grep -v '^  DISCOVER_SUM=' "$c" | cksum | awk '{print $1 " " $2}'` #
+  if [ "$sum" != "$DISCOVER_SUM" ]; then #
+    n=`wc -c < "$c" | awk '{print $1}'` #
+    rm -f "$c" #
+    echo "discover-hosts: this copy is incomplete or damaged: $n bytes instead of ${DISCOVER_SUM#* }." >&2 #
+    echo "Transfer the file itself (scp, WinSCP, sftp) - a paste into vi or the terminal loses lines." >&2 #
+    exit 1 #
+  fi #
   if cmp -s "$0" "$c"; then rm -f "$c"; else s="$c"; DISCOVER_LF_COPY="$c"; export DISCOVER_LF_COPY; fi #
   DISCOVER_BASH="$b" #
   export DISCOVER_BASH DISCOVER_DIR #

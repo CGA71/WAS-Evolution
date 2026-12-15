@@ -1831,7 +1831,7 @@ Two optional links, each one variable when the scripts run:
 |---|---|
 | **Account** | the owner of `/usr/IBM/WebSphere9/AppServer/profiles` (`ls -ld` shows it), **not root**: wsadmin run as root leaves root-owned files in the profiles. As root the script stops and prints the `su - <owner> -c ...` to use. An IHS-only server: any account |
 | **Directory** | any directory that account can write; the script goes there and its results beside it, in `inventory-discovery/` |
-| **Command** | `sh discover-hosts.sh` - with `sh`, so neither the execute bit nor the line endings matter: a copy that went through Windows (CRLF) is cleaned into a temporary copy, and bash is found by itself (`PATH`, `/usr/bin`, `/opt/freeware/bin`) |
+| **Command** | `sh discover-hosts.sh` - with `sh`, so neither the execute bit nor the line endings matter: a copy that went through Windows (CRLF) is cleaned into a temporary copy, and bash is found by itself (`PATH`, `/usr/bin`, `/opt/freeware/bin`). The script carries its own `cksum` and checks it first: a copy that lost lines (a paste into vi) stops with its size instead of a syntax error - transfer the file (scp, WinSCP, sftp), do not paste it |
 
 ```sh
 sh discover-hosts.sh                       # asks the environment, the WebSphere admin user, its password
@@ -3722,7 +3722,7 @@ Deux liens optionnels, chacun une variable au lancement des scripts :
 |---|---|
 | **Compte** | le propriétaire de `/usr/IBM/WebSphere9/AppServer/profiles` (`ls -ld` l'affiche), **pas root** : wsadmin lancé en root laisse des fichiers root dans les profils. En root le script s'arrête et affiche le `su - <propriétaire> -c ...` à utiliser. Un serveur IHS seul : n'importe quel compte |
 | **Répertoire** | n'importe quel répertoire où ce compte peut écrire ; le script y est déposé et ses résultats à côté, dans `inventory-discovery/` |
-| **Commande** | `sh discover-hosts.sh` - avec `sh`, ni le droit d'exécution ni les fins de ligne ne comptent : une copie passée par Windows (CRLF) est nettoyée dans une copie temporaire, et bash est trouvé seul (`PATH`, `/usr/bin`, `/opt/freeware/bin`) |
+| **Commande** | `sh discover-hosts.sh` - avec `sh`, ni le droit d'exécution ni les fins de ligne ne comptent : une copie passée par Windows (CRLF) est nettoyée dans une copie temporaire, et bash est trouvé seul (`PATH`, `/usr/bin`, `/opt/freeware/bin`). Le script porte son propre `cksum` et le contrôle d'abord : une copie qui a perdu des lignes (un collage dans vi) s'arrête en donnant sa taille au lieu d'une erreur de syntaxe - transférer le fichier (scp, WinSCP, sftp), ne pas le coller |
 
 ```sh
 sh discover-hosts.sh                       # demande l'environnement, l'utilisateur d'admin WebSphere, son mot de passe

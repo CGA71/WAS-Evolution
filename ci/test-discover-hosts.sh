@@ -36,6 +36,18 @@ profile() {
 XML
 }
 
+# The script carries its own cksum (DISCOVER_SUM), checked before it runs: a
+# change without the new sum would refuse every copy.
+sum=$(grep -v '^  DISCOVER_SUM=' "$D" | cksum | awk '{print $1 " " $2}')
+grep -q "^  DISCOVER_SUM=\"$sum\" #\$" "$D" || fail "DISCOVER_SUM is stale: set   DISCOVER_SUM=\"$sum\" #   in $D"
+
+# A truncated copy - a paste that lost lines - stops with its size, before
+# any syntax error.
+head -300 "$D" > "$T/cut.sh"
+if sh "$T/cut.sh" -h > /dev/null 2> "$T/cut.err"; then fail "a truncated copy ran"; fi
+grep -q 'incomplete or damaged' "$T/cut.err" || { cat "$T/cut.err"; fail "truncated copy: no clear message"; }
+ls "${TMPDIR:-/tmp}"/discover-hosts.lf.* > /dev/null 2>&1 && fail "a refused copy left its clean copy behind"
+
 # --- srva: dmgr (wsadmin answers), node, IHS ---------------------------------
 A="$T/srva"
 mkdir -p "$A/WebSphere9/AppServer/bin" && : > "$A/WebSphere9/AppServer/bin/wsadmin.sh" && chmod +x "$A/WebSphere9/AppServer/bin/wsadmin.sh"
