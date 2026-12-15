@@ -82,7 +82,7 @@ XML
 run() {   # run <root> <host> <env> <args...>
     r="$1"; h="$2"; e="$3"; shift 3
     IHS_HOME="$r/IHS9" WAS_HOME="$r/WebSphere9" DISCOVER_HOSTNAME="$h" \
-    WAS_ADMIN_PASSWORD=secret bash "$D" -e "$e" -u wasadmin -o "$T/out" "$@"
+    WAS_ADMIN_PASSWORD=secret sh "$D" -e "$e" -u wasadmin -o "$T/out" "$@"
 }
 
 run "$A" srva.example ENVONE --collect 2> "$T/a.err" || { cat "$T/a.err"; fail "collect srva"; }
@@ -119,18 +119,29 @@ grep -q 'read from profile Node2T' "$T/b.err" && grep -q 'configuration reposito
 
 # A node only the cell knows (srvb's facts removed): named from the cell.
 mkdir "$T/one" && cp "$T/out/srva.facts" "$T/one/"
-bash "$D" --build -o "$T/one" 2>/dev/null || fail "build from srva only"
+sh "$D" --build -o "$T/one" 2>/dev/null || fail "build from srva only"
 grep -q '^        srvb-Node2T:' "$T/one/hosts.yml" || fail "remote node from the cell"
 grep -q 'not collected: run discover-hosts.sh on srvb.example' "$T/one/hosts.yml" || fail "remote node note"
 
 # The environment filter.
 sed 's/^HOST|srvb|srvb.example|ENVONE|/HOST|srvb|srvb.example|ENVTWO|/' "$T/out/srvb.facts" > "$T/out/srvb.facts.n" && mv "$T/out/srvb.facts.n" "$T/out/srvb.facts"
-bash "$D" --build -o "$T/out" -s envtwo 2>/dev/null || fail "build -s"
+sh "$D" --build -o "$T/out" -s envtwo 2>/dev/null || fail "build -s"
 grep -q '^    envone:' "$Y" && fail "-s kept another environment"
 grep -q '^    envtwo:' "$Y" || fail "-s lost its environment"
 
+# A copy that went through Windows (CRLF), run with sh as on the server:
+# the bootstrap strips the carriage returns and runs bash on a clean copy.
+mkdir "$T/crlf" && awk '{ printf "%s\r\n", $0 }' "$D" > "$T/crlf/discover-hosts.sh"
+od -c "$T/crlf/discover-hosts.sh" | grep -q '\\r' || fail "the CRLF copy has no carriage return"
+cp "$T/out/srva.facts" "$T/out/srvb.facts" "$T/crlf/" 2>/dev/null; mkdir "$T/crlf/inventory-discovery" && mv "$T"/crlf/*.facts "$T/crlf/inventory-discovery/"
+(cd / && sh "$T/crlf/discover-hosts.sh" --build) 2> "$T/crlf.err" || { cat "$T/crlf.err"; fail "CRLF copy run with sh"; }
+[ -f "$T/crlf/inventory-discovery/hosts.yml" ] || fail "results not beside the script"
+od -c "$T/crlf/inventory-discovery/hosts.yml" | grep -q '\\r' && fail "carriage return in hosts.yml"
+ls "${TMPDIR:-/tmp}"/discover-hosts.lf.* > /dev/null 2>&1 && fail "the clean copy was left behind"
+sh "$D" -h | grep -q 'HOW TO RUN IT' || fail "-h"
+
 # Parses, and as an inventory when Ansible is there.
-bash "$D" --build -o "$T/out" 2>/dev/null
+sh "$D" --build -o "$T/out" 2>/dev/null
 if command -v python3 > /dev/null && python3 -c 'import yaml' 2>/dev/null; then
     python3 -c 'import sys, yaml; d = yaml.safe_load(open(sys.argv[1])); assert "envone" in d["all"]["children"]' "$Y" || fail "YAML"
 fi

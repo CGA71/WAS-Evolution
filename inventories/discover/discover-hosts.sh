@@ -1,37 +1,45 @@
-#!/usr/bin/env bash
+#!/bin/sh
 # discover-hosts.sh - read what a server carries and write the hosts.yml that
 # describes it: IHS instances, WAS profiles (deployment manager, federated
 # node), the cell, its nodes, its clusters and their members.
 #
-# Run it ON the server, as the account that owns WebSphere (it reads the
-# profiles and runs wsadmin). One file: copy it, run it.
+# HOW TO RUN IT
 #
-#   ./discover-hosts.sh                      collect this server, then build
-#   ./discover-hosts.sh -e <ENV> -u wasadmin same, without the first questions
-#   ./discover-hosts.sh --collect            collect only (<host>.facts)
-#   ./discover-hosts.sh --build              build hosts.yml from the .facts
-#                                            files already in the directory
-#   ./discover-hosts.sh --build -s <ENV>     the same, one environment only
+#   account    the account that owns WebSphere - the owner of
+#              /usr/IBM/WebSphere9/AppServer/profiles (ls -ld shows it).
+#              Not root: wsadmin run as root leaves files owned by root in
+#              the profiles, which WebSphere then cannot write. As root, the
+#              script stops and prints the su command to use.
+#   directory  any directory that account can write. Put the script there;
+#              its results go beside it, in inventory-discovery/.
+#   command    sh discover-hosts.sh
 #
-#   -e ENV       the environment this server belongs to. Asked when absent.
-#                An open answer: no list of environments lives here, the
-#                directory's earlier answers are offered as a reminder.
-#   -u USER      the WebSphere administrative user. Asked when absent;
-#                the password is always asked, never on the command line
-#                (WAS_ADMIN_PASSWORD in the environment for an unattended run).
-#   -o DIR       where the .facts files and hosts.yml go
-#                (default ./inventory-discovery)
-#   -s ENV       --build only: keep that environment's servers
+#   sh discover-hosts.sh                      collect this server, then build
+#   sh discover-hosts.sh -e <ENV> -u <user>   same, without the first questions
+#   sh discover-hosts.sh --collect            collect only (<server>.facts)
+#   sh discover-hosts.sh --build              hosts.yml from every .facts file
+#                                             in inventory-discovery/
+#   sh discover-hosts.sh --build -s <ENV>     the same, one environment only
+#
+#   -e ENV    the environment this server belongs to. Asked when absent. An
+#             open answer: no list of environments lives here; the answers
+#             already collected are shown as a reminder.
+#   -u USER   the WebSphere administrative user. Asked when absent; the
+#             password is always asked, never on the command line
+#             (WAS_ADMIN_PASSWORD in the environment for an unattended run).
+#   -o DIR    where the .facts files and hosts.yml go
+#             (default: inventory-discovery/ beside the script)
+#   -s ENV    --build only: keep that environment's servers
 #
 # Paths, the site's, overridable from the environment:
 #   IHS_HOME=/usr/IBM/IHS9  WAS_HOME=/usr/IBM/WebSphere9
 #   WAS_PROFILE=$WAS_HOME/AppServer/profiles
 #
-# A whole environment: run it on each of its servers into the same directory
-# (or copy the <host>.facts files into one), then --build once. The
-# deployment manager's run already sees every node and cluster of the cell;
-# the other servers add what only they know - their profile names and their
-# IHS instances.
+# A whole environment: run it on each of its servers, gather the
+# <server>.facts files in one inventory-discovery/ directory, then --build
+# once: one hosts.yml with every server. The deployment manager's run already
+# sees every node and cluster of the cell; the other servers add what only
+# they know - their profile names and their IHS instances.
 #
 # How the cell is read: wsadmin, connected, with the user and password given
 # (the running cell, and whether each server is started). When wsadmin cannot
@@ -40,7 +48,19 @@
 # members, without the started/stopped state. The source is written in
 # hosts.yml (was_cell_source).
 #
-# bash, no GNU options, no mktemp: it runs on AIX.
+# Started with sh, so that a copy that went through Windows still runs: the
+# lines below, each ending in a comment that swallows a carriage return, find
+# bash (PATH, /usr/bin, /opt/freeware/bin), strip any carriage return into a
+# temporary copy, and run that copy with bash. No GNU option, no mktemp.
+case "${DISCOVER_BASH:-}" in '') #
+  for b in "$(command -v bash 2>/dev/null)" /usr/bin/bash /opt/freeware/bin/bash /bin/bash; do [ -n "$b" ] && [ -x "$b" ] && break; b=""; done #
+  [ -n "$b" ] || { echo "discover-hosts: bash not found (PATH, /usr/bin, /opt/freeware/bin)" >&2; exit 1; } #
+  DISCOVER_DIR=$(cd "$(dirname "$0")" && pwd) || exit 1; s="$0" #
+  c="${TMPDIR:-/tmp}/discover-hosts.lf.$$"; tr -d '\015' < "$0" > "$c" || exit 1 #
+  if cmp -s "$0" "$c"; then rm -f "$c"; else s="$c"; DISCOVER_LF_COPY="$c"; export DISCOVER_LF_COPY; fi #
+  DISCOVER_BASH="$b"; export DISCOVER_BASH DISCOVER_DIR; exec "$b" "$s" "$@" ;; #
+esac #
+# From here on: bash, with LF line endings.
 
 set -u
 
@@ -48,7 +68,7 @@ IHS_HOME="${IHS_HOME:-/usr/IBM/IHS9}"
 WAS_HOME="${WAS_HOME:-/usr/IBM/WebSphere9}"
 WAS_PROFILE="${WAS_PROFILE:-$WAS_HOME/AppServer/profiles}"
 
-OUT_DIR="./inventory-discovery"
+OUT_DIR="${DISCOVER_DIR:-.}/inventory-discovery"
 ENV_CODE=""
 SELECT_ENV=""
 WAS_USER="${WAS_ADMIN_USER-}"
@@ -57,7 +77,7 @@ USER_GIVEN=""; [ -n "${WAS_ADMIN_USER+x}" ] && USER_GIVEN=1
 DO_COLLECT=1
 DO_BUILD=1
 
-usage() { sed -n '2,40p' "$0" | sed 's/^# \{0,1\}//'; exit "${1:-0}"; }
+usage() { awk 'NR == 1 { next } /^#/ { sub(/^# ?/, ""); print; next } { exit }' "$0" | sed '/^Started with sh/,$d'; exit "${1:-0}"; }
 die()   { echo "discover-hosts: $*" >&2; exit 1; }
 note()  { echo "  $*" >&2; }
 
@@ -80,11 +100,22 @@ upper() { printf '%s' "$1" | tr '[:lower:]' '[:upper:]'; }
 # name and a path. Its membership of a list is not checked - there is none.
 valid_env() { case "$1" in ''|[!A-Za-z]*|*[!A-Za-z0-9_]*) return 1 ;; esac; return 0; }
 
+# Not root when the profiles belong to another account: wsadmin would leave
+# root-owned files in them. The command to use instead is printed.
+if [ -n "$DO_COLLECT" ] && [ "$(id -u)" = 0 ] && [ -d "$WAS_PROFILE" ]; then
+    owner="$(ls -ld "$WAS_PROFILE" | awk '{print $3}')"
+    if [ -n "$owner" ] && [ "$owner" != root ]; then
+        die "run as $owner, the owner of $WAS_PROFILE, not root:
+    chown -R $owner ${DISCOVER_DIR:-.}
+    su - $owner -c \"cd ${DISCOVER_DIR:-.} && sh discover-hosts.sh\""
+    fi
+fi
+
 mkdir -p "$OUT_DIR" || die "cannot create $OUT_DIR"
 
 TMP="${TMPDIR:-/tmp}/discover-hosts.$$"
 ( umask 077; mkdir "$TMP" ) || die "cannot create $TMP"
-trap 'rm -rf "$TMP"' 0
+trap 'rm -rf "$TMP"; [ -n "${DISCOVER_LF_COPY:-}" ] && rm -f "$DISCOVER_LF_COPY"' 0
 trap 'exit 130' INT TERM
 
 # ---------------------------------------------------------------------------

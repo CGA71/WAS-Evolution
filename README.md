@@ -1825,13 +1825,19 @@ Two optional links, each one variable when the scripts run:
 
 ## 28. Inventory discovery: hosts.yml read from the servers
 
-[`inventories/discover/discover-hosts.sh`](inventories/discover/discover-hosts.sh) is run **on a server**, as the WebSphere owner, and writes the `hosts.yml` that describes what the server actually carries. One file: copy it, run it. bash, no GNU option, no `mktemp`: it runs on AIX.
+[`inventories/discover/discover-hosts.sh`](inventories/discover/discover-hosts.sh) is run **on a server** and writes the `hosts.yml` that describes what the server actually carries. One file: copy it, run it.
+
+| | |
+|---|---|
+| **Account** | the owner of `/usr/IBM/WebSphere9/AppServer/profiles` (`ls -ld` shows it), **not root**: wsadmin run as root leaves root-owned files in the profiles. As root the script stops and prints the `su - <owner> -c ...` to use. An IHS-only server: any account |
+| **Directory** | any directory that account can write; the script goes there and its results beside it, in `inventory-discovery/` |
+| **Command** | `sh discover-hosts.sh` - with `sh`, so neither the execute bit nor the line endings matter: a copy that went through Windows (CRLF) is cleaned into a temporary copy, and bash is found by itself (`PATH`, `/usr/bin`, `/opt/freeware/bin`) |
 
 ```sh
-./discover-hosts.sh                       # asks the environment, the WebSphere admin user, its password
-./discover-hosts.sh -e <ENV> -u <user>    # the password is still asked (or WAS_ADMIN_PASSWORD)
-./discover-hosts.sh --collect             # this server only: inventory-discovery/<server>.facts
-./discover-hosts.sh --build [-s <ENV>]    # hosts.yml from every .facts in the directory
+sh discover-hosts.sh                       # asks the environment, the WebSphere admin user, its password
+sh discover-hosts.sh -e <ENV> -u <user>    # the password is still asked (or WAS_ADMIN_PASSWORD)
+sh discover-hosts.sh --collect             # this server only: inventory-discovery/<server>.facts
+sh discover-hosts.sh --build [-s <ENV>]    # ONE hosts.yml from every .facts in inventory-discovery/
 ```
 
 The environment is an **open answer**, checked for its shape only (a letter, then letters, digits, `_`): no list of environments lives in the script; the answers already collected in the directory are shown as a reminder. The paths are the site's and can be overridden: `IHS_HOME=/usr/IBM/IHS9`, `WAS_HOME=/usr/IBM/WebSphere9`, `WAS_PROFILE=$WAS_HOME/AppServer/profiles`. A server may carry IHS, a deployment manager profile, a node profile, or any of them together.
@@ -1842,7 +1848,7 @@ The environment is an **open answer**, checked for its shape only (a letter, the
 | Profiles | `profiles/*/bin/setupCmdLine.sh` (cell, node) and the node's `serverindex.xml` (deployment manager, node agent or standalone) |
 | Cell, nodes, clusters, members | **wsadmin**, connected with the user and password given, from the deployment manager profile when the server has one (it sees the whole cell), with each server's state. When wsadmin cannot connect, the profile's configuration repository (`config/cells/<cell>/...`) gives the same objects without the state; `was_cell_source` says which was used |
 
-The password is never written: neither in the `.facts` nor in `hosts.yml`. A whole environment: run the script on each of its servers into the same directory (or gather the `<server>.facts` files), then `--build` once. A node the cell knows on a server not yet collected still gets an entry, named from the cell, with a comment asking for a run on that server to learn its profile name.
+The password is never written: neither in the `.facts` nor in `hosts.yml`. A whole environment: run the script on each of its servers, gather the `<server>.facts` files in one `inventory-discovery/`, then `--build` once: one `hosts.yml` with every server. A node the cell knows on a server not yet collected still gets an entry, named from the cell, with a comment asking for a run on that server to learn its profile name.
 
 **The `hosts.yml` written** — the same shape as [`inventories/aix/hosts.yml`](inventories/aix/hosts.yml), so the playbooks read it unchanged:
 
@@ -1859,7 +1865,7 @@ The password is never written: neither in the `.facts` nor in `hosts.yml`. A who
 
 In AWX the selection is the inventory's: the environment through `<env>:&dmgr` as today, a cluster with the limit `cluster_<cluster>`, the IHS servers with `ihs_hosts=ihs`. The names come from the servers, the script composes none of them; `was_environment` is not set in the file, it stays the survey's answer.
 
-The `jvm-batch` step of the CI job `checks` runs it against two fake servers ([`ci/test-discover-hosts.sh`](ci/test-discover-hosts.sh)): a deployment manager whose wsadmin answers, a node read from its repository, an IHS with two instances; the groups, the variables, the environment filter, and that the file parses.
+The `jvm-batch` step of the CI job `checks` runs it against two fake servers ([`ci/test-discover-hosts.sh`](ci/test-discover-hosts.sh)): a deployment manager whose wsadmin answers, a node read from its repository, an IHS with two instances, a copy in CRLF run with `sh`; the groups, the variables, the environment filter, and that the file parses.
 
 ---
 
@@ -3710,13 +3716,19 @@ Deux liens optionnels, chacun une variable au lancement des scripts :
 
 ## 28. Découverte d'inventaire : le hosts.yml lu sur les serveurs
 
-[`inventories/discover/discover-hosts.sh`](inventories/discover/discover-hosts.sh) se lance **sur un serveur**, avec le compte propriétaire de WebSphere, et écrit le `hosts.yml` qui décrit ce que le serveur porte réellement. Un seul fichier : on le copie, on le lance. bash, sans option GNU ni `mktemp` : il tourne sur AIX.
+[`inventories/discover/discover-hosts.sh`](inventories/discover/discover-hosts.sh) se lance **sur un serveur** et écrit le `hosts.yml` qui décrit ce que le serveur porte réellement. Un seul fichier : on le copie, on le lance.
+
+| | |
+|---|---|
+| **Compte** | le propriétaire de `/usr/IBM/WebSphere9/AppServer/profiles` (`ls -ld` l'affiche), **pas root** : wsadmin lancé en root laisse des fichiers root dans les profils. En root le script s'arrête et affiche le `su - <propriétaire> -c ...` à utiliser. Un serveur IHS seul : n'importe quel compte |
+| **Répertoire** | n'importe quel répertoire où ce compte peut écrire ; le script y est déposé et ses résultats à côté, dans `inventory-discovery/` |
+| **Commande** | `sh discover-hosts.sh` - avec `sh`, ni le droit d'exécution ni les fins de ligne ne comptent : une copie passée par Windows (CRLF) est nettoyée dans une copie temporaire, et bash est trouvé seul (`PATH`, `/usr/bin`, `/opt/freeware/bin`) |
 
 ```sh
-./discover-hosts.sh                       # demande l'environnement, l'utilisateur d'admin WebSphere, son mot de passe
-./discover-hosts.sh -e <ENV> -u <user>    # le mot de passe est toujours demandé (ou WAS_ADMIN_PASSWORD)
-./discover-hosts.sh --collect             # ce serveur seulement : inventory-discovery/<serveur>.facts
-./discover-hosts.sh --build [-s <ENV>]    # hosts.yml à partir de tous les .facts du répertoire
+sh discover-hosts.sh                       # demande l'environnement, l'utilisateur d'admin WebSphere, son mot de passe
+sh discover-hosts.sh -e <ENV> -u <user>    # le mot de passe est toujours demandé (ou WAS_ADMIN_PASSWORD)
+sh discover-hosts.sh --collect             # ce serveur seulement : inventory-discovery/<serveur>.facts
+sh discover-hosts.sh --build [-s <ENV>]    # UN hosts.yml à partir de tous les .facts de inventory-discovery/
 ```
 
 L'environnement est une **réponse ouverte**, dont seule la forme est contrôlée (une lettre, puis lettres, chiffres, `_`) : aucune liste d'environnements dans le script ; les réponses déjà collectées dans le répertoire sont rappelées. Les chemins sont ceux du site et se surchargent : `IHS_HOME=/usr/IBM/IHS9`, `WAS_HOME=/usr/IBM/WebSphere9`, `WAS_PROFILE=$WAS_HOME/AppServer/profiles`. Un serveur peut porter IHS, un profil gestionnaire de déploiement, un profil de nœud, ou plusieurs à la fois.
@@ -3727,7 +3739,7 @@ L'environnement est une **réponse ouverte**, dont seule la forme est contrôlé
 | Profils | `profiles/*/bin/setupCmdLine.sh` (cellule, nœud) et le `serverindex.xml` du nœud (gestionnaire de déploiement, node agent ou autonome) |
 | Cellule, nœuds, clusters, membres | **wsadmin**, connecté avec l'utilisateur et le mot de passe saisis, depuis le profil du gestionnaire de déploiement quand le serveur en a un (il voit toute la cellule), avec l'état de chaque serveur. Quand wsadmin ne peut pas se connecter, le dépôt de configuration du profil (`config/cells/<cellule>/...`) donne les mêmes objets sans l'état ; `was_cell_source` dit lequel a servi |
 
-Le mot de passe n'est jamais écrit : ni dans les `.facts`, ni dans `hosts.yml`. Un environnement complet : lancer le script sur chacun de ses serveurs dans le même répertoire (ou rassembler les fichiers `<serveur>.facts`), puis `--build` une fois. Un nœud que la cellule connaît sur un serveur pas encore collecté a quand même son entrée, nommée d'après la cellule, avec un commentaire qui demande un passage sur ce serveur pour connaître son nom de profil.
+Le mot de passe n'est jamais écrit : ni dans les `.facts`, ni dans `hosts.yml`. Un environnement complet : lancer le script sur chacun de ses serveurs, rassembler les fichiers `<serveur>.facts` dans un même `inventory-discovery/`, puis `--build` une fois : un seul `hosts.yml` avec tous les serveurs. Un nœud que la cellule connaît sur un serveur pas encore collecté a quand même son entrée, nommée d'après la cellule, avec un commentaire qui demande un passage sur ce serveur pour connaître son nom de profil.
 
 **Le `hosts.yml` écrit** — la même forme que [`inventories/aix/hosts.yml`](inventories/aix/hosts.yml), les playbooks le lisent donc tel quel :
 
@@ -3744,4 +3756,4 @@ Le mot de passe n'est jamais écrit : ni dans les `.facts`, ni dans `hosts.yml`.
 
 Dans AWX la sélection est celle de l'inventaire : l'environnement par `<env>:&dmgr` comme aujourd'hui, un cluster par le limit `cluster_<cluster>`, les serveurs IHS par `ihs_hosts=ihs`. Les noms viennent des serveurs, le script n'en compose aucun ; `was_environment` n'est pas posé dans le fichier, il reste la réponse du formulaire.
 
-L'étape `jvm-batch` du job CI `checks` l'exécute contre deux faux serveurs ([`ci/test-discover-hosts.sh`](ci/test-discover-hosts.sh)) : un gestionnaire de déploiement dont wsadmin répond, un nœud lu dans son dépôt, un IHS à deux instances ; les groupes, les variables, le filtre d'environnement, et que le fichier se lit.
+L'étape `jvm-batch` du job CI `checks` l'exécute contre deux faux serveurs ([`ci/test-discover-hosts.sh`](ci/test-discover-hosts.sh)) : un gestionnaire de déploiement dont wsadmin répond, un nœud lu dans son dépôt, un IHS à deux instances, une copie en CRLF lancée avec `sh` ; les groupes, les variables, le filtre d'environnement, et que le fichier se lit.
