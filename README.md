@@ -1823,6 +1823,44 @@ Two optional links, each one variable when the scripts run:
 
 **What changed in the integration, and only that.** The role is addressed as `wasevo.websphere.traditional.was_cacerts`. `target_env_group` has no default any more (it was a hardcoded environment), and a first play refuses a run without it, naming the inventory's groups. The play keeps the escalation it was validated with (`sudo -u was`) through play variables: otherwise the collection's `sudo su - was` (`playbooks/group_vars/all.yml`) would take over. `host_key_checking = False`, which the original `ansible.cfg` set, is now an inventory variable. Job type *Check* is selectable like on every template.
 
+## 28. Inventory discovery: hosts.yml read from the servers
+
+[`inventories/discover/discover-hosts.sh`](inventories/discover/discover-hosts.sh) is run **on a server**, as the WebSphere owner, and writes the `hosts.yml` that describes what the server actually carries. One file: copy it, run it. bash, no GNU option, no `mktemp`: it runs on AIX.
+
+```sh
+./discover-hosts.sh                       # asks the environment, the WebSphere admin user, its password
+./discover-hosts.sh -e <ENV> -u <user>    # the password is still asked (or WAS_ADMIN_PASSWORD)
+./discover-hosts.sh --collect             # this server only: inventory-discovery/<server>.facts
+./discover-hosts.sh --build [-s <ENV>]    # hosts.yml from every .facts in the directory
+```
+
+The environment is an **open answer**, checked for its shape only (a letter, then letters, digits, `_`): no list of environments lives in the script; the answers already collected in the directory are shown as a reminder. The paths are the site's and can be overridden: `IHS_HOME=/usr/IBM/IHS9`, `WAS_HOME=/usr/IBM/WebSphere9`, `WAS_PROFILE=$WAS_HOME/AppServer/profiles`. A server may carry IHS, a deployment manager profile, a node profile, or any of them together.
+
+| What | Read from |
+|---|---|
+| IHS instances | `IHS_HOME` itself and each `IHS_HOME/<instance>` holding a `conf/httpd*.conf`, plus the conf of each running `httpd` (`-d`/`-f`): name, directory, conf, `Listen` ports, started/stopped |
+| Profiles | `profiles/*/bin/setupCmdLine.sh` (cell, node) and the node's `serverindex.xml` (deployment manager, node agent or standalone) |
+| Cell, nodes, clusters, members | **wsadmin**, connected with the user and password given, from the deployment manager profile when the server has one (it sees the whole cell), with each server's state. When wsadmin cannot connect, the profile's configuration repository (`config/cells/<cell>/...`) gives the same objects without the state; `was_cell_source` says which was used |
+
+The password is never written: neither in the `.facts` nor in `hosts.yml`. A whole environment: run the script on each of its servers into the same directory (or gather the `<server>.facts` files), then `--build` once. A node the cell knows on a server not yet collected still gets an entry, named from the cell, with a comment asking for a run on that server to learn its profile name.
+
+**The `hosts.yml` written** — the same shape as [`inventories/aix/hosts.yml`](inventories/aix/hosts.yml), so the playbooks read it unchanged:
+
+| Group | Holds | Variables (host) |
+|---|---|---|
+| `<env>` (lowercase), one per environment | every entry of that environment, with all its variables | |
+| `was_install` | `<server>`, the machine, when WAS is installed | `was_binaries_base_dir` |
+| `ihs` | `<server>` when IHS is installed | `ihs_home`, `ihs_instances` (the directories, as the IHS jobs take them), `ihs_instance_details` |
+| `dmgr` | `<server>-<profile>` | `was_cell_name`, `was_node_name`, `was_profile_name`, `was_dmgr_profile_name` |
+| `nodeagents` | `<server>-<profile>` | `was_cell_name`, `was_node_name`, `was_profile_name`, `was_cluster_name` and `was_cluster_member_names` (one cluster on the node), `was_clusters`, `was_node_servers` |
+| `cells` / `cell_<cell>` | the cell's profiles | group: `was_cell_name`, `was_cell_nodes`, `was_cell_clusters`, `was_cell_webservers` |
+| `clusters` / `cluster_<cluster>` | the nodes carrying a member | |
+| `was_servers` | `was_install`, `dmgr`, `nodeagents` | |
+
+In AWX the selection is the inventory's: the environment through `<env>:&dmgr` as today, a cluster with the limit `cluster_<cluster>`, the IHS servers with `ihs_hosts=ihs`. The names come from the servers, the script composes none of them; `was_environment` is not set in the file, it stays the survey's answer.
+
+The `jvm-batch` step of the CI job `checks` runs it against two fake servers ([`ci/test-discover-hosts.sh`](ci/test-discover-hosts.sh)): a deployment manager whose wsadmin answers, a node read from its repository, an IHS with two instances; the groups, the variables, the environment filter, and that the file parses.
+
 ---
 
 <a name="français"></a>
@@ -3669,3 +3707,41 @@ Deux liens optionnels, chacun une variable au lancement des scripts :
 **Inventaire** — celui d'AIX, [`inventories/aix/hosts.yml`](inventories/aix/hosts.yml), seule liste des serveurs WAS du site : son groupe `cacerts` contient un groupe par environnement, la production découpée en périmètres, chacun avec son hôte primaire et ses certificats propres en plus des communs (`group_vars/<groupe>/`) ; la liste finale, les chemins (`/usr/IBM/WebSphere9/certificats`), le Python AIX 3.9 et la valeur vide par défaut sont déclarés une fois dans `group_vars/cacerts/`, pour ces hôtes seulement. Le playbook refuse un groupe dont les hôtes ne sont pas ceux du job. Les fichiers de certificats sont dans `files/` du rôle, un fichier partagé par plusieurs environnements une seule fois (`SECTIGO/`). La migration depuis le projet d'origine, pas à pas : [`docs/migration-cacerts.md`](docs/migration-cacerts.md). Les certificats et les group_vars cacerts sont des données de site : ils sont absents de la copie publique ; `hosts.yml` y est, avec ses noms de serveurs remplacés. Un certificat s'ajoute en déposant son fichier puis en le listant, en `alias` + `src`, dans `cacerts_env_specific_certs` du groupe.
 
 **Ce que l'intégration a changé, et rien d'autre.** Le rôle s'appelle `wasevo.websphere.traditional.was_cacerts`. `target_env_group` n'a plus de valeur par défaut (c'était un environnement en dur) et un premier play refuse un lancement sans lui, en nommant les groupes de l'inventaire. Le play garde l'escalade avec laquelle il a été validé (`sudo -u was`) par des variables de play : sans elles, le `sudo su - was` de la collection (`playbooks/group_vars/all.yml`) prendrait le dessus. `host_key_checking = False`, que posait l'`ansible.cfg` d'origine, est devenu une variable d'inventaire. Le type de job *Check* est proposé comme sur tous les templates.
+
+## 28. Découverte d'inventaire : le hosts.yml lu sur les serveurs
+
+[`inventories/discover/discover-hosts.sh`](inventories/discover/discover-hosts.sh) se lance **sur un serveur**, avec le compte propriétaire de WebSphere, et écrit le `hosts.yml` qui décrit ce que le serveur porte réellement. Un seul fichier : on le copie, on le lance. bash, sans option GNU ni `mktemp` : il tourne sur AIX.
+
+```sh
+./discover-hosts.sh                       # demande l'environnement, l'utilisateur d'admin WebSphere, son mot de passe
+./discover-hosts.sh -e <ENV> -u <user>    # le mot de passe est toujours demandé (ou WAS_ADMIN_PASSWORD)
+./discover-hosts.sh --collect             # ce serveur seulement : inventory-discovery/<serveur>.facts
+./discover-hosts.sh --build [-s <ENV>]    # hosts.yml à partir de tous les .facts du répertoire
+```
+
+L'environnement est une **réponse ouverte**, dont seule la forme est contrôlée (une lettre, puis lettres, chiffres, `_`) : aucune liste d'environnements dans le script ; les réponses déjà collectées dans le répertoire sont rappelées. Les chemins sont ceux du site et se surchargent : `IHS_HOME=/usr/IBM/IHS9`, `WAS_HOME=/usr/IBM/WebSphere9`, `WAS_PROFILE=$WAS_HOME/AppServer/profiles`. Un serveur peut porter IHS, un profil gestionnaire de déploiement, un profil de nœud, ou plusieurs à la fois.
+
+| Quoi | Lu dans |
+|---|---|
+| Instances IHS | `IHS_HOME` lui-même et chaque `IHS_HOME/<instance>` qui contient un `conf/httpd*.conf`, plus la conf de chaque `httpd` en cours (`-d`/`-f`) : nom, répertoire, conf, ports `Listen`, démarrée/arrêtée |
+| Profils | `profiles/*/bin/setupCmdLine.sh` (cellule, nœud) et le `serverindex.xml` du nœud (gestionnaire de déploiement, node agent ou autonome) |
+| Cellule, nœuds, clusters, membres | **wsadmin**, connecté avec l'utilisateur et le mot de passe saisis, depuis le profil du gestionnaire de déploiement quand le serveur en a un (il voit toute la cellule), avec l'état de chaque serveur. Quand wsadmin ne peut pas se connecter, le dépôt de configuration du profil (`config/cells/<cellule>/...`) donne les mêmes objets sans l'état ; `was_cell_source` dit lequel a servi |
+
+Le mot de passe n'est jamais écrit : ni dans les `.facts`, ni dans `hosts.yml`. Un environnement complet : lancer le script sur chacun de ses serveurs dans le même répertoire (ou rassembler les fichiers `<serveur>.facts`), puis `--build` une fois. Un nœud que la cellule connaît sur un serveur pas encore collecté a quand même son entrée, nommée d'après la cellule, avec un commentaire qui demande un passage sur ce serveur pour connaître son nom de profil.
+
+**Le `hosts.yml` écrit** — la même forme que [`inventories/aix/hosts.yml`](inventories/aix/hosts.yml), les playbooks le lisent donc tel quel :
+
+| Groupe | Contient | Variables (hôte) |
+|---|---|---|
+| `<env>` (minuscules), un par environnement | chaque entrée de cet environnement, avec toutes ses variables | |
+| `was_install` | `<serveur>`, la machine, quand WAS est installé | `was_binaries_base_dir` |
+| `ihs` | `<serveur>` quand IHS est installé | `ihs_home`, `ihs_instances` (les répertoires, comme les jobs IHS les prennent), `ihs_instance_details` |
+| `dmgr` | `<serveur>-<profil>` | `was_cell_name`, `was_node_name`, `was_profile_name`, `was_dmgr_profile_name` |
+| `nodeagents` | `<serveur>-<profil>` | `was_cell_name`, `was_node_name`, `was_profile_name`, `was_cluster_name` et `was_cluster_member_names` (un seul cluster sur le nœud), `was_clusters`, `was_node_servers` |
+| `cells` / `cell_<cellule>` | les profils de la cellule | groupe : `was_cell_name`, `was_cell_nodes`, `was_cell_clusters`, `was_cell_webservers` |
+| `clusters` / `cluster_<cluster>` | les nœuds qui portent un membre | |
+| `was_servers` | `was_install`, `dmgr`, `nodeagents` | |
+
+Dans AWX la sélection est celle de l'inventaire : l'environnement par `<env>:&dmgr` comme aujourd'hui, un cluster par le limit `cluster_<cluster>`, les serveurs IHS par `ihs_hosts=ihs`. Les noms viennent des serveurs, le script n'en compose aucun ; `was_environment` n'est pas posé dans le fichier, il reste la réponse du formulaire.
+
+L'étape `jvm-batch` du job CI `checks` l'exécute contre deux faux serveurs ([`ci/test-discover-hosts.sh`](ci/test-discover-hosts.sh)) : un gestionnaire de déploiement dont wsadmin répond, un nœud lu dans son dépôt, un IHS à deux instances ; les groupes, les variables, le filtre d'environnement, et que le fichier se lit.

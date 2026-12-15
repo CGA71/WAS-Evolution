@@ -16,6 +16,9 @@ inventories/
     config/<env>.yml        what each environment deploys, per server
               (test, dev, val, preprod, prod), loaded from the form
     templates/imcl/         the imcl response files, as Jinja templates
+  discover/   discover-hosts.sh: run on a server, writes the hosts.yml of what
+              it carries (IHS instances, profiles, cell, clusters, members)
+              - README section 28
 ```
 
 > An earlier shape in this repository had four near-identical directories, one per environment. Four copies of the same site facts is four chances to drift, and it needed a CI job comparing checksums to catch it. That job is gone because the drift can no longer happen.

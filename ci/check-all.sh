@@ -129,8 +129,9 @@ step_syntax() {
 
 step_jvm_batch() {
     # The JVM batch script against a fake WAS profile, the IHS control script
-    # against fake Apache instances.
-    sh ci/test-jvm-batch.sh && sh ci/test-ihs-control.sh
+    # against fake Apache instances, the inventory discovery against two fake
+    # servers.
+    sh ci/test-jvm-batch.sh && sh ci/test-ihs-control.sh && sh ci/test-discover-hosts.sh
 }
 
 # The environment is a launch input, so it is passed as one - exactly as the
