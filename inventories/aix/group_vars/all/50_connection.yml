@@ -14,8 +14,11 @@
 # Software installs it under /opt/freeware, together with the other tools the
 # roles call: sudo, bash, unzip and zipinfo (ansible.builtin.unarchive needs
 # both), GNU tar and gzip. Interpreter discovery does not look there, so it is
-# named explicitly.
-ansible_python_interpreter: /opt/freeware/bin/python3
+# named explicitly - python3.9, not the python3 link: on the WebSphere servers
+# it points to python3.12, which does not load (libpython3.12 needs a libintl
+# symbol the loader resolves in /usr/lib/libintl.a, which lacks it) and every
+# job then ends "UNREACHABLE". python3.9 is the one the jobs were validated with.
+ansible_python_interpreter: /opt/freeware/bin/python3.9
 
 # Privilege escalation - was, or root - is the collection's
 # (playbooks/group_vars/all.yml); the AWX web front overrides it (awx_web.yml).
