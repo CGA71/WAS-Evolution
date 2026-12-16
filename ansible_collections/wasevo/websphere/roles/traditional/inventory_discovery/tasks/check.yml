@@ -1,6 +1,20 @@
 ---
 # On the controller, before any server is reached: the form's answers, the
 # list of machines, the report host, and a working directory for the results.
+- name: The role's defaults are loaded
+  ansible.builtin.assert:
+    that:
+      - discover_report_hosts is defined
+      - discover_report_file is defined
+      - discover_script is defined
+    fail_msg: >-
+      The defaults of the role inventory_discovery are not loaded: the project
+      AWX pulls has no {{ role_path }}/defaults/main.yml. Push the whole
+      directory roles/traditional/inventory_discovery (defaults, files, meta,
+      tasks) to the repository and branch of the AWX project, update the
+      project, launch again.
+    quiet: true
+
 - name: The environment is an answer shaped for a group and a WAS name
   ansible.builtin.assert:
     that:
