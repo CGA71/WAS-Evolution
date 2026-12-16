@@ -209,7 +209,7 @@ b = {"name": name, "job_type": "run", "inventory": int(inv), "project": int(proj
      "playbook": playbook, "execution_environment": int(ee),
      "become_enabled": True, "verbosity": 1, "timeout": 5400,
      "ask_job_type_on_launch": True, "ask_variables_on_launch": True,
-     "ask_credential_on_launch": True}
+     "ask_credential_on_launch": True, "ask_limit_on_launch": True}
 b["extra_vars"] = ("---\n%s\n" % extra.strip()) if extra.strip() else ""
 print(json.dumps(b))' "$name" "$playbook" \
         "$extra" "$INV_ID" "$PROJECT_ID" "$EE_ID" > "$BODY"
@@ -225,7 +225,7 @@ py 'import json,sys
 print(json.dumps({"name": sys.argv[1], "organization": int(sys.argv[2]), "inventory": int(sys.argv[3]),
   "description": "ServeurAIX: binaries mount checked, Installation Manager, WAS and fix packs from it, "
                  "a deployment manager and a federated node, the cluster and its members, started.",
-  "ask_variables_on_launch": True}))' "$WORKFLOW" "$ORG_ID" "$INV_ID" > "$BODY"
+  "ask_variables_on_launch": True, "ask_limit_on_launch": True}))' "$WORKFLOW" "$ORG_ID" "$INV_ID" > "$BODY"
 WF_ID="$(upsert workflow_job_templates "$WORKFLOW")"
 
 prev=""
