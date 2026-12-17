@@ -78,6 +78,12 @@
       bin/apachectl - check the form's answer.
     quiet: true
 
+- name: The working directory, was_app_base_dir - there, the WAS account's, 0750
+  ansible.builtin.import_role:
+    name: wasevo.websphere.traditional.prereqs_os
+    tasks_from: workdir
+  tags: [always]
+
 # The script is the fix pack's own, read from its role: one implementation of
 # the stop, the kill and the start, for both jobs.
 - name: IHS - the control script, on the server

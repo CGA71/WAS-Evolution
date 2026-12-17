@@ -3,3 +3,8 @@
 # forge_preflight/defaults/main.yml and loaded from there, so the role that
 # checks a dependency and the role that installs it read the same list.
 # Nothing to override here on purpose.
+
+# The working directory, was_app_base_dir: the WAS account's, nobody else's.
+# tasks/workdir.yml holds it there - every role that writes in it imports
+# that file first.
+was_app_base_dir_mode: "0750"

@@ -33,6 +33,12 @@
   when: was_topology != 'nd' or was_log_root | default('', true) | length == 0
   tags: [log_root]
 
+- name: The working directory, was_app_base_dir - there, the WAS account's, 0750
+  ansible.builtin.import_role:
+    name: wasevo.websphere.traditional.prereqs_os
+    tasks_from: workdir
+  tags: [always]
+
 - name: Set LOG_ROOT
   when:
     - was_topology == 'nd'

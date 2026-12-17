@@ -29,12 +29,12 @@
 # Roots
 # --------------------------------------------------------------------------
 
-# Decided by the site: a subdirectory of /was_commun. Not on the server before
-# the first run - created by prereqs_os (job 1), and again by every
-# configuration job if missing, owned by site_was_user, mode 0750 for the
-# driver. A subdirectory rather than /was_commun itself, because the
-# directories Ansible creates are also chowned and chmodded by it, and
-# /was_commun belongs to the site.
+# Decided by the site: a subdirectory of /opt/outils_local, which belongs to
+# root. Not on the server before the first run. Every job that writes in it
+# checks it first (prereqs_os/tasks/workdir.yml): absent, or not
+# site_was_user:site_was_group, or not mode 0750 (was_app_base_dir_mode), it
+# is made so as root - the WAS account cannot create it under a root
+# directory. A server already right is never escalated to root for it.
 #
 # What Ansible itself keeps on the server, in one directory of its own:
 #   jython-ansible/   the wsadmin driver every configuration job runs
@@ -44,7 +44,7 @@
 #                     after use) and the record of each deployed archive
 #                     (replaces /app/data)
 # It is not optional: without the driver no configuration job can run.
-was_app_base_dir: /was_commun/ansible
+was_app_base_dir: /opt/outils_local/was_ansible
 
 # The WebSphere 9 tree. A directory, not a filesystem: Imcl and AppServer below
 # it are the filesystems, and the free-space check runs on was_home.

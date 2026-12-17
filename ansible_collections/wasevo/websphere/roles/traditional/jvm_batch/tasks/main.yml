@@ -35,6 +35,12 @@
     quiet: true
   tags: [always]
 
+- name: The working directory, was_app_base_dir - there, the WAS account's, 0750
+  ansible.builtin.import_role:
+    name: wasevo.websphere.traditional.prereqs_os
+    tasks_from: workdir
+  tags: [always]
+
 # The script is the was account's tooling, not configuration: it is put in
 # place even in a check run, so the check can read the node. Its directory is
 # created here, so the role replays alone on a server no other role prepared.

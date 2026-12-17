@@ -7,6 +7,12 @@
 # wsadmin. This role is what puts it there, and was_cluster fails with an
 # explicit message if it has not run.
 
+- name: The working directory, was_app_base_dir - there, the WAS account's, 0750
+  ansible.builtin.import_role:
+    name: wasevo.websphere.traditional.prereqs_os
+    tasks_from: workdir
+  tags: [always]
+
 - name: Create the Jython directory
   ansible.builtin.file:
     path: "{{ was_jython_dir }}"

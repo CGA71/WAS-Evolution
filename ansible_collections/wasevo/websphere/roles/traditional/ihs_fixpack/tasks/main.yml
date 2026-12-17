@@ -41,6 +41,12 @@
       or declare its instances.
     success_msg: "{{ _ihs_server }}: {{ _ihs_instances | join(', ') }}"
 
+- name: The working directory, was_app_base_dir - there, the WAS account's, 0750
+  ansible.builtin.import_role:
+    name: wasevo.websphere.traditional.prereqs_os
+    tasks_from: workdir
+  tags: [always]
+
 - name: IHS fix pack - the control script, on the server
   ansible.builtin.copy:
     src: ihs_control.sh

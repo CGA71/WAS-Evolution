@@ -119,6 +119,12 @@
     jython_dir: "{{ was_jython_dir }}"
   register: _app_result
 
+- name: The working directory, was_app_base_dir - there, the WAS account's, 0750
+  ansible.builtin.import_role:
+    name: wasevo.websphere.traditional.prereqs_os
+    tasks_from: workdir
+  tags: [always]
+
 - name: Where the deployed checksum is recorded
   ansible.builtin.file:
     path: "{{ _app_record | dirname }}"

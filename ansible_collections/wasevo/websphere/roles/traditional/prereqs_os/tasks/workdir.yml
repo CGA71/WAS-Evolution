@@ -1,0 +1,58 @@
+---
+# The working directory, was_app_base_dir - what Ansible keeps on the server
+# (the Jython driver, the batch and control scripts, the response files, the
+# deployment records). Its parent belongs to root (/opt/outils_local, say), so
+# the WAS account cannot create it.
+#
+#   1. read it, as the connecting account - no escalation;
+#   2. absent, or not was:was, or not was_app_base_dir_mode (0750): made so
+#      as root - created with its parents, owner and group the WAS account's,
+#      mode 0750. Only then is root asked for: a server already right never
+#      escalates to root.
+#
+# Imported first by every role that writes in it, so each replays alone on a
+# server no other job prepared:
+#   - ansible.builtin.import_role:
+#       name: wasevo.websphere.traditional.prereqs_os
+#       tasks_from: workdir
+
+- name: Working directory - read it
+  ansible.builtin.stat:
+    path: "{{ was_app_base_dir }}"
+  register: _workdir
+  check_mode: false
+  become: false
+
+- name: Working directory - what it is
+  ansible.builtin.set_fact:
+    _workdir_right: >-
+      {{ _workdir.stat.exists | default(false)
+         and _workdir.stat.isdir | default(false)
+         and _workdir.stat.pw_name | default('') == site_was_user
+         and _workdir.stat.gr_name | default('') == site_was_group
+         and _workdir.stat.mode | default('') == was_app_base_dir_mode }}
+
+- name: Working directory - to be made right, as root
+  ansible.builtin.debug:
+    msg: >-
+      {{ was_app_base_dir }}:
+      {{ ('owner ' ~ _workdir.stat.pw_name ~ ':' ~ _workdir.stat.gr_name ~ ', mode ' ~ _workdir.stat.mode)
+         if _workdir.stat.exists | default(false) else 'absent' }}
+      - set to {{ site_was_user }}:{{ site_was_group }} {{ was_app_base_dir_mode }}.
+  when: not (_workdir_right | bool)
+
+- name: Working directory - there, the WAS account's, its mode
+  ansible.builtin.file:
+    path: "{{ was_app_base_dir }}"
+    state: directory
+    owner: "{{ site_was_user }}"
+    group: "{{ site_was_group }}"
+    mode: "{{ was_app_base_dir_mode }}"
+  become: true
+  # Tooling, not configuration: made even in a check run, as the roles that
+  # put their scripts in it do.
+  check_mode: false
+  # Root, through sudo su -: its parent is root's.
+  vars:
+    wasevo_become_as: root
+  when: not (_workdir_right | bool)

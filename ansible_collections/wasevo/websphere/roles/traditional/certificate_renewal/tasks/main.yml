@@ -57,6 +57,12 @@
     cell_render: {settings: {}, errors: [], warnings: []}
   tags: [certificates]
 
+- name: The working directory, was_app_base_dir - there, the WAS account's, 0750
+  ansible.builtin.import_role:
+    name: wasevo.websphere.traditional.prereqs_os
+    tasks_from: workdir
+  tags: [always]
+
 - name: Renew it
   tags: [certificates]
   block:

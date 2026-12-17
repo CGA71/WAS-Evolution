@@ -114,13 +114,18 @@
 # Directory layout
 # ---------------------------------------------------------------------------
 
+- name: The working directory, was_app_base_dir - there, the WAS account's, 0750
+  ansible.builtin.import_tasks: workdir.yml
+  tags: [prereqs, dirs]
+
+# The working directory keeps its own mode (workdir.yml); the others 0755.
 - name: Create the directory layout
   ansible.builtin.file:
     path: "{{ item }}"
     state: directory
     owner: "{{ site_was_user }}"
     group: "{{ site_was_group }}"
-    mode: "0755"
+    mode: "{{ was_app_base_dir_mode if item == was_app_base_dir else '0755' }}"
   loop: "{{ forge_required_dirs }}"
   become: true
   # Root, through sudo su -: this task changes the system, not WebSphere.

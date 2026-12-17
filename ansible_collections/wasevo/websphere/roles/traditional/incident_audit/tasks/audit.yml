@@ -44,6 +44,12 @@
         {{ 'RESTART the deployment manager, node agents and servers to apply'
            if incident_audit_policy.restart_required else 'no restart needed' }}
 
+- name: The working directory, was_app_base_dir - there, the WAS account's, 0750
+  ansible.builtin.import_role:
+    name: wasevo.websphere.traditional.prereqs_os
+    tasks_from: workdir
+  tags: [always]
+
 - name: Read the audit logs
   when: incident_audit_action == 'report'
   block:

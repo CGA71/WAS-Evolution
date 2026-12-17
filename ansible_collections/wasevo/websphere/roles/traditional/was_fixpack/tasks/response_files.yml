@@ -87,6 +87,12 @@
       - "to apply    : {{ _imcl_plan | map(attribute='component') | join(', ') or 'nothing' }}"
       - "not on it   : {{ _imcl_skipped | join(', ') or '-' }}"
 
+- name: The working directory, was_app_base_dir - there, the WAS account's, 0750
+  ansible.builtin.import_role:
+    name: wasevo.websphere.traditional.prereqs_os
+    tasks_from: workdir
+  tags: [always]
+
 - name: Response files - apply
   when: _imcl_plan | length > 0
   block:

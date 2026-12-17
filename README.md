@@ -485,6 +485,7 @@ There is no environment group, on purpose: the same server is built as any envir
 | `nofiles`, `nproc` limits | `prereqs_os`, with `chuser` — the AIX equivalent of `/etc/security/limits.d` | `lsuser`, only the attributes that differ are written |
 | `/app`, `/opt/exploit`, sized | JFS2 filesystems (`crfs`) | `forge_preflight`: free space through `df -Pk` |
 | The binaries share `nfs-server:/export/was90` on `/tmp/wasinst` | `binaries_share` (`binaries_mount.yml`), as root through `sudo su -`; mounted on demand, no `/etc/filesystems` stanza | `binaries_mount_check.yml` |
+| The working directory `/opt/outils_local/was_ansible` (`was_app_base_dir`), under a root directory | Every job that writes in it ([`prereqs_os/tasks/workdir.yml`](ansible_collections/wasevo/websphere/roles/traditional/prereqs_os/tasks/workdir.yml), imported first by those roles): absent, not `was:was` or not `0750`, it is created and set **as root** through `sudo su -`; already right, root is never asked | `stat`, as the connecting account |
 
 `ansible_python_interpreter` is `/opt/freeware/bin/python3` (interpreter discovery does not look there). Ansible's temporary files go to `/tmp` for every play of the collection, because the WAS account must read them (see *Becoming `was` on AIX* below); only the AWX web front, which becomes root, keeps them under the account's home.
 
@@ -2346,6 +2347,7 @@ Pas de groupe d'environnement, volontairement : le même serveur se construit so
 | Limites `nofiles`, `nproc` | `prereqs_os`, avec `chuser` — l'équivalent AIX de `/etc/security/limits.d` | `lsuser` ; seuls les attributs différents sont écrits |
 | `/app`, `/opt/exploit`, dimensionnés | Systèmes de fichiers JFS2 (`crfs`) | `forge_preflight` : espace libre par `df -Pk` |
 | Le partage des binaires `nfs-server:/export/was90` sur `/tmp/wasinst` | `binaries_share` (`binaries_mount.yml`), en root via `sudo su -` ; monté à la demande, sans stanza `/etc/filesystems` | `binaries_mount_check.yml` |
+| Le répertoire de travail `/opt/outils_local/was_ansible` (`was_app_base_dir`), sous un répertoire de root | Chaque job qui y écrit ([`prereqs_os/tasks/workdir.yml`](ansible_collections/wasevo/websphere/roles/traditional/prereqs_os/tasks/workdir.yml), importé en premier par ces rôles) : absent, pas `was:was` ou pas `0750`, il est créé et réglé **en root** par `sudo su -` ; déjà bon, root n'est jamais demandé | `stat`, en compte de connexion |
 
 `ansible_python_interpreter` vaut `/opt/freeware/bin/python3` (la découverte d'interpréteur n'y regarde pas). Les fichiers temporaires d'Ansible vont dans `/tmp` pour chaque play de la collection, car le compte WAS doit pouvoir les lire (voir *Devenir `was` sur AIX* ci-dessous) ; seul le frontal web d'AWX, qui devient root, les garde sous le home du compte.
 
