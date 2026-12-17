@@ -1,0 +1,61 @@
+---
+# Which hosts of a JVM batch play act - one per MACHINE.
+#
+# The play runs on was_install (the machine's own entry, the name every other
+# job of the workflow runs under) and on the asked group, dmgr or nodeagents
+# (the role's entry: <machine>-dmgr, say, same ansible_host). A limit naming
+# either reaches the machine; here each host keeps or leaves:
+#
+#   - a was_install entry acts when its machine carries an entry of the asked
+#     group - the deployment manager's machine for DMGR, a node's machine
+#     otherwise; any other machine has nothing of it and leaves;
+#   - a group entry acts only when its machine's was_install entry is not in
+#     the run - otherwise that entry acts, and the machine is not acted on
+#     twice.
+#
+# A machine is its ansible_host, or the entry's name without one. This is done
+# here, on the hosts, because hostvars - every entry's ansible_host - does not
+# exist yet when Ansible resolves a play's hosts line.
+#
+# jvm_hosts set: the hosts it names act, no choice here.
+
+- name: JVM batch - this host's machine and what it carries
+  ansible.builtin.set_fact:
+    _jvm_keep: >-
+      {%- set grp = 'dmgr' if ([jvm_batch | default('')] | flatten | join(',') | upper) == 'DMGR'
+                    else 'nodeagents' -%}
+      {%- set me = hostvars[inventory_hostname]['ansible_host'] | default(inventory_hostname) -%}
+      {%- set n = namespace(carries=false, machine_in_run=false) -%}
+      {%- for h in groups[grp] | default([]) -%}
+      {%-   if (hostvars[h]['ansible_host'] | default(h)) == me -%}{%- set n.carries = true -%}{%- endif -%}
+      {%- endfor -%}
+      {%- for h in groups['was_install'] | default([]) -%}
+      {%-   if h != inventory_hostname and h in ansible_play_hosts_all
+             and (hostvars[h]['ansible_host'] | default(h)) == me -%}
+      {%-     set n.machine_in_run = true -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {%- if inventory_hostname in groups['was_install'] | default([]) -%}{{ n.carries }}
+      {%- else -%}{{ not n.machine_in_run }}{%- endif -%}
+  when: jvm_hosts is not defined
+  tags: [always]
+
+- name: JVM batch - nothing of the batch on this machine, or another entry acts for it
+  ansible.builtin.debug:
+    msg: >-
+      {{ inventory_hostname }} ({{ hostvars[inventory_hostname]['ansible_host'] | default(inventory_hostname) }}):
+      {{ 'no ' ~ ('deployment manager' if ([jvm_batch | default('')] | flatten | join(',') | upper) == 'DMGR'
+                  else 'node') ~ ' declared on this machine'
+         if inventory_hostname in groups['was_install'] | default([])
+         else 'its machine acts under its was_install name' }} - nothing to do here.
+  when:
+    - jvm_hosts is not defined
+    - not (_jvm_keep | bool)
+  tags: [always]
+
+- name: JVM batch - leave
+  ansible.builtin.meta: end_host
+  when:
+    - jvm_hosts is not defined
+    - not (_jvm_keep | bool)
+  tags: [always]

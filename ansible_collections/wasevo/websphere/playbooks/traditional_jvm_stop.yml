@@ -24,30 +24,18 @@
 - name: Stop a batch of JVMs
   # The deployment manager lives on the dmgr hosts, everything else on the
   # nodes: DMGR asked from the form goes to the dmgr group by itself.
-  # Each of those hosts is reached under the name of its MACHINE - its
-  # was_install entry, the one with the same ansible_host - the name every
-  # other job of the workflow runs under. A workflow limited to the machine
-  # name then reaches its deployment manager or its node too, where the
-  # role's own entry (<machine>-dmgr, say) is not in the limit. The role reads every
-  # profile of the machine, so it needs nothing of the role's entry. A host
-  # with no was_install entry on its machine is kept under its own name.
-  # jvm_hosts overrides it all.
+  # The play also takes was_install - the machine's own entry, the name every
+  # other job of the workflow runs under - so a limit naming the machine
+  # reaches its deployment manager or its node too. tasks/jvm_machine.yml then
+  # keeps one host per machine carrying what is asked. jvm_hosts overrides it.
   hosts: >-
-    {%- if jvm_hosts is defined -%}{{ jvm_hosts }}{%- else -%}
-    {%-   set grp = 'dmgr' if ([jvm_batch | default('')] | flatten | join(',') | upper) == 'DMGR'
-                    else 'nodeagents' -%}
-    {%-   set machines = {} -%}
-    {%-   for i in groups['was_install'] | default([]) -%}
-    {%-     set _ = machines.setdefault(hostvars[i]['ansible_host'] | default(i), i) -%}
-    {%-   endfor -%}
-    {%-   set out = [] -%}
-    {%-   for h in groups[grp] | default([]) -%}
-    {%-     set m = machines.get(hostvars[h]['ansible_host'] | default(h), h) -%}
-    {%-     if m not in out -%}{%- set _ = out.append(m) -%}{%- endif -%}
-    {%-   endfor -%}
-    {{ out | join(',') if out else grp }}
-    {%- endif -%}
+    {{ jvm_hosts | default('was_install:' ~ ('dmgr' if ([jvm_batch | default('')] | flatten | join(',') | upper) == 'DMGR'
+                                              else 'nodeagents')) }}
   gather_facts: false
+
+  pre_tasks:
+    - name: JVM batch - one host per machine
+      ansible.builtin.import_tasks: tasks/jvm_machine.yml
 
   roles:
     - role: wasevo.websphere.traditional.jvm_batch
