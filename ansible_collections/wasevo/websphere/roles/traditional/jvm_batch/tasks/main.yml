@@ -23,12 +23,13 @@
   ansible.builtin.assert:
     that:
       - jvm_batch_action in ['stop', 'start']
-      - (jvm_batch | string | upper) in ['ALL'] + (jvm_special_batches.keys() | list)
-        or (jvm_batch | string) in (jvm_batches | map(attribute='name') | map('string'))
+      - (_jvm_batch | string | upper) in ['ALL'] + (jvm_special_batches.keys() | list)
+        or (_jvm_batch | string) in (jvm_batches | map(attribute='name') | map('string'))
     fail_msg: >-
-      jvm_batch is "{{ jvm_batch }}": one of
+      jvm_batch is "{{ jvm_batch }}": ONE of
       {{ jvm_batches | map(attribute='name') | join(', ') }}, ALL, or
-      {{ jvm_special_batches.keys() | join(', ') }}.
+      {{ jvm_special_batches.keys() | join(', ') }}. A form question
+      with several answers gives a list: one answer only.
       jvm_batch_action is "{{ jvm_batch_action }}": stop or start - set by the
       playbook.
     quiet: true
@@ -93,7 +94,7 @@
     _jvm_node: "{{ jvm_node | default('ALL', true) | string | trim }}"
     _jvm_node_filter: >-
       {{ (jvm_node | default('ALL', true) | string | trim | upper) != 'ALL'
-         and (jvm_batch | string | upper) != 'DMGR' }}
+         and (_jvm_batch | string | upper) != 'DMGR' }}
 
 - name: JVM batch - the node agent asked for is on a host of this run
   ansible.builtin.assert:
@@ -134,10 +135,10 @@
   ansible.builtin.set_fact:
     _jvm_selected: >-
       {{ (_jvm_all | selectattr('type', 'equalto', 'APPLICATION_SERVER')
-          if (jvm_batch | string | upper) == 'ALL'
-          else _jvm_all | selectattr('batch', 'equalto', jvm_batch | string | upper
-                                     if (jvm_batch | string | upper) in jvm_special_batches
-                                     else jvm_batch | string))
+          if (_jvm_batch | string | upper) == 'ALL'
+          else _jvm_all | selectattr('batch', 'equalto', _jvm_batch | string | upper
+                                     if (_jvm_batch | string | upper) in jvm_special_batches
+                                     else _jvm_batch | string))
          | rejectattr('server', 'in', jvm_batch_exclude) | list }}
 
 - name: JVM batch - the node, by batch
@@ -169,7 +170,7 @@
     _jvm_with_servers: >-
       {{ jvm_nodeagent_start_servers | default(false) | bool
          and jvm_batch_action == 'start'
-         and (jvm_batch | string | upper) == 'NODEAGENT' }}
+         and (_jvm_batch | string | upper) == 'NODEAGENT' }}
     _jvm_followers: >-
       {{ _jvm_all | selectattr('type', 'equalto', 'APPLICATION_SERVER')
          | rejectattr('server', 'in', jvm_batch_exclude) | list }}
@@ -177,7 +178,7 @@
 - name: JVM batch - plan
   ansible.builtin.debug:
     msg:
-      - "action  : {{ jvm_batch_action }} batch {{ jvm_batch }}"
+      - "action  : {{ jvm_batch_action }} batch {{ _jvm_batch }}"
       - "node    : {{ _jvm_node if _jvm_node_filter | bool else 'every node of this host' }}"
       - "JVMs    : {{ _jvm_selected | map(attribute='server') | join(', ') or 'none on this node' }}"
       - "already : {{ _jvm_selected | selectattr('state', 'equalto', _done_state) | map(attribute='server') | join(', ') or '-' }}"
@@ -191,14 +192,14 @@
 #     the job says so and succeeds;
 #   - start: there is nothing to start from - the job fails and says what it
 #     read.
-- name: JVM batch - not running on this host, nothing to stop - {{ jvm_batch | string | upper }}
+- name: JVM batch - not running on this host, nothing to stop - {{ _jvm_batch | string | upper }}
   ansible.builtin.debug:
     msg: >-
-      {{ jvm_batch | string | upper }}: no such process running on
+      {{ _jvm_batch | string | upper }}: no such process running on
       {{ inventory_hostname }} - already down.
       Profiles read: {{ _jvm_all | map(attribute='profile') | unique | join(', ') or 'none' }}.
   when:
-    - (jvm_batch | string | upper) in jvm_special_batches
+    - (_jvm_batch | string | upper) in jvm_special_batches
     - jvm_batch_action == 'stop'
     - _jvm_selected | length == 0
 
@@ -207,7 +208,7 @@
     that:
       - _jvm_selected | length > 0
     fail_msg: >-
-      {{ jvm_batch | string | upper }} asked, none found on {{ inventory_hostname }}.
+      {{ _jvm_batch | string | upper }} asked, none found on {{ inventory_hostname }}.
       Profiles read: {{ _jvm_all | map(attribute='profile') | unique | join(', ') or 'none' }}.
       Processes found: {{ _jvm_all | map(attribute='server') | join(', ') or 'none' }}.
       {{ _jvm_discover.stdout_lines | select('match', '^skip: ') | join('; ') }}
@@ -215,7 +216,7 @@
       through nodeagents (jvm_hosts overrides both).
     quiet: true
   when:
-    - (jvm_batch | string | upper) in jvm_special_batches
+    - (_jvm_batch | string | upper) in jvm_special_batches
     - jvm_batch_action == 'start'
 
 # The shared class cache, purged before the start when asked: listed, each
@@ -353,7 +354,7 @@
       {{ _bad | join('; ') }}. Each server's log is in its LOG_ROOT
       directory ({{ was_log_root | default('<profile>/logs', true) }}/<server>/).
     success_msg: >-
-      batch {{ jvm_batch }}: {{ _jvm_run.stdout_lines | default([]) | length }}
+      batch {{ _jvm_batch }}: {{ _jvm_run.stdout_lines | default([]) | length }}
       JVM(s) {{ 'stopped' if jvm_batch_action == 'stop' else 'running' }}
   vars:
     _bad: "{{ _jvm_run.stdout_lines | default([]) | select('search', '[|](STILL-RUNNING|FAILED)[|]') | list }}"

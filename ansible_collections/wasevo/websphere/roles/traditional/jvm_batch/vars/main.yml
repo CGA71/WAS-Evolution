@@ -9,3 +9,8 @@ _jvm_env:
   JVM_KILL_GRACE: "{{ jvm_kill_grace }}"
   JVM_START_TIMEOUT: "{{ jvm_start_timeout }}"
   
+# The batch asked for, as one value. A form question with several answers
+# (AWX multiple select) hands over a list, ["DMGR"]: a one-answer list is that
+# answer. Several answers join into "512,1024", which no batch is named, and
+# the request check refuses it - one batch per launch.
+_jvm_batch: "{{ [jvm_batch] | flatten | join(',') }}"
