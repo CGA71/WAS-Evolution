@@ -17,6 +17,18 @@
 #   jvm_batch.sh start <profile>:<server> ...
 #       startServer.sh for each, all at once, waiting at most
 #       $JVM_START_TIMEOUT seconds each.  One line each:  server|started|...
+#   jvm_batch.sh sweep <profile>:<server> ...
+#       after a stop: every java still running for the server - the server
+#       itself, or a stop command's client still waiting for its status -
+#       is given $JVM_KILL_GRACE seconds to end, then gets SIGTERM, then
+#       SIGKILL, and is waited for until gone from the process table.
+#       One line each:  server|clean|  server|swept|pids  server|STILL-RUNNING|pids
+#   jvm_batch.sh javas <profile> ...
+#       every java still running whose arguments name the profile, whatever
+#       its server: one line each, pid|args. Nothing: the profile is down.
+#   jvm_batch.sh purge <profile> ...
+#       every java of the profile ended as sweep ends a server's: waited
+#       for, SIGTERM, SIGKILL, waited for.  One line each, as sweep's.
 #
 # Environment: WAS_PROFILES_DIR, WAS_LOG_ROOT (optional, a moved LOG_ROOT),
 # JVM_XMX_UNSET_MB, JVM_STOP_TIMEOUT, JVM_KILL_GRACE, JVM_START_TIMEOUT,
@@ -43,6 +55,83 @@ pid_of() {
     done
     # No live pid file: the process list, by profile and server name.
     running | awk -v c="$1/config" -v s="$2" '{ sub("/*$", "", $2) } $2 == c && $5 == s { print $1; exit }'
+}
+
+# A process and every descendant of it, deepest first, get the signal $1.
+# A stop command is a shell that starts a java: killing the shell alone
+# leaves that java behind, still waiting for its status - and a fix pack
+# then refuses, a java of the home running.
+kill_tree() {
+    for c in $(ps -eo pid,ppid 2>/dev/null | awk -v p="$2" 'NR > 1 && $2 == p { print $1 }'); do
+        kill_tree "$1" "$c"
+    done
+    kill "-$1" "$2" 2>/dev/null
+}
+
+# The java processes still running for a server: its program a java, its
+# arguments naming the profile (a path under it) and the server, as a word.
+# The server's own JVM and a stop or start command's client both match; a
+# tail on one of its logs does not (its program is not a java).
+leftovers() {
+    ps -eo pid,args 2>/dev/null | awk -v prof="$1" -v srv="$2" -v me="$$" '
+        NR > 1 && $1 != me && $2 ~ /\/java$/ {
+            hp = 0; hs = 0
+            for (i = 3; i <= NF; i++) {
+                if ($i == srv) hs = 1
+                if ($i == prof || index($i, prof "/") == 1) hp = 1
+            }
+            if (hp && hs) print $1
+        }'
+}
+
+# Every java of a profile, whatever its server: pid|args.
+javas() {
+    ps -eo pid,args 2>/dev/null | awk -v prof="$1" -v me="$$" '
+        NR > 1 && $1 != me && $2 ~ /\/java$/ {
+            for (i = 3; i <= NF; i++)
+                if ($i == prof || index($i, prof "/") == 1) { print $1 "|" substr($0, index($0, $2), 200); break }
+        }'
+}
+
+# Waits until the pids "$2" (a command listing them) are gone, at most $1
+# seconds. Gone: nothing listed any more.
+wait_gone() {
+    w=0
+    while [ -n "$(eval "$2")" ] && [ "$w" -lt "$1" ]; do
+        sleep 2; w=$((w + 2))
+    done
+}
+
+# The javas listed by "$2" waited for, killed if they do not end, and waited
+# for again: a process in its stop is given $JVM_KILL_GRACE seconds to end on
+# its own, then SIGTERM, then SIGKILL - and only a process gone from the
+# process table counts. One line: label|clean|  label|swept|pids
+# label|STILL-RUNNING|pids
+reap() {
+    label="$1"; list="$2"
+    pids=$(eval "$list" | tr '\n' ' ')
+    if [ -z "$pids" ]; then echo "$label|clean|"; return; fi
+    grace="${JVM_KILL_GRACE:-30}"
+    wait_gone "$grace" "$list"
+    for p in $(eval "$list"); do kill_tree 15 "$p"; done
+    wait_gone "$grace" "$list"
+    for p in $(eval "$list"); do kill_tree 9 "$p"; done
+    wait_gone "$grace" "$list"
+    left=$(eval "$list" | tr '\n' ' ')
+    if [ -n "$left" ]; then
+        echo "$label|STILL-RUNNING|$left|java still running after SIGTERM and SIGKILL"
+    else
+        echo "$label|swept|$pids"
+    fi
+}
+
+sweep_one() {
+    reap "$2" "leftovers '$1' '$2'"
+}
+
+# Every java of a profile, whatever its server, ended the same way.
+purge_one() {
+    reap "$1" "javas '$1' | cut -d'|' -f1"
 }
 
 # The maximum heap of a server, in MB: -Xmx in its generic JVM arguments
@@ -177,7 +266,14 @@ stop_one() {
         sleep 5; t=$((t + 5))
     done
     if ! kill -0 "$pid" 2>/dev/null; then
-        [ -z "$rc" ] && wait "$client" 2>/dev/null
+        # The JVM is down: its stop command gets the kill grace to report
+        # and end, then it goes, its java with it.
+        e=0
+        while [ -z "$rc" ] && kill -0 "$client" 2>/dev/null && [ "$e" -lt "${JVM_KILL_GRACE:-30}" ]; do
+            sleep 2; e=$((e + 2))
+        done
+        kill_tree 9 "$client"
+        wait "$client" 2>/dev/null
         echo "$srv|stopped|$pid|${t}s"
         return
     fi
@@ -190,7 +286,9 @@ stop_one() {
     fi
     # The JVM is killed - TERM first, so it can still write its last logs,
     # then KILL.
-    kill "$client" 2>/dev/null
+    # The stop command goes first, its java with it: left behind, it waits
+    # for a status that never comes, and a fix pack sees a java of the home.
+    kill_tree 9 "$client"
     kill -15 "$pid" 2>/dev/null
     g=0
     while kill -0 "$pid" 2>/dev/null && [ "$g" -lt "${JVM_KILL_GRACE:-30}" ]; do
@@ -230,7 +328,9 @@ start_one() {
 mode="$1"; shift
 case "$mode" in
     discover) discover ;;
-    stop|start)
+    javas) for prof in "$@"; do javas "$prof"; done ;;
+    purge) for prof in "$@"; do purge_one "$prof"; done ;;
+    stop|start|sweep)
         n=0
         for ps in "$@"; do
             n=$((n + 1))
@@ -241,5 +341,5 @@ case "$mode" in
         wait
         cat "$WORK"/result.* 2>/dev/null
         ;;
-    *) echo "usage: $0 discover | stop <profile>:<server>... | start <profile>:<server>..." >&2; exit 2 ;;
+    *) echo "usage: $0 discover | stop|start|sweep <profile>:<server>... | javas|purge <profile>..." >&2; exit 2 ;;
 esac

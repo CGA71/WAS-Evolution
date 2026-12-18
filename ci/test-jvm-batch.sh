@@ -113,4 +113,39 @@ echo "$out"; echo "$out" | grep -q '^nodeagent|stopped|' || fail "stopNode.sh wa
 out=$(sh "$J" start "$P:nodeagent")
 echo "$out"; echo "$out" | grep -q '^nodeagent|started|' || fail "startNode.sh was not used for the node agent"
 
+echo "== sweep and purge"
+# A java left behind for a server - a stop command's client still waiting
+# for its status, with its parent shell already gone - must be found by its
+# profile and its server, waited for, killed, and gone; javas must see it for
+# the profile, and purge must end every java of the profile the same way.
+# The process table is read with ps -eo: where this ps has no -o (a slim
+# image without procps, Git Bash) there is nothing to read - skipped. AIX has it.
+if ! ps -eo pid,args > /dev/null 2>&1; then
+    echo "   skipped: this ps has no -o"
+else
+    mkdir -p "$T/jdk/bin"
+    # A real binary named java (a copy of sh), so ps shows java as the program.
+    cp "$(command -v sh)" "$T/jdk/bin/java"
+    decoy() {
+        "$T/jdk/bin/java" -c 'while :; do sleep 1; done' com.ibm.ws.management.tools.WsServerStop "$P/config" TEST90Cell Node1Test "$1" > /dev/null 2>&1 &
+        sleep 1
+    }
+    decoy APP1024
+    out=$(sh "$J" javas "$P")
+    echo "$out"
+    echo "$out" | grep -q 'WsServerStop' || fail "javas did not see the java left for the profile"
+    out=$(JVM_KILL_GRACE=2 sh "$J" sweep "$P:APP1024" "$P:APPXMX")
+    echo "$out"
+    echo "$out" | grep -q '^APPXMX|clean|' || fail "a server with nothing left is not reported clean"
+    echo "$out" | grep -q '^APP1024|swept|' || fail "the java left for APP1024 was not swept"
+    [ -z "$(sh "$J" javas "$P" | grep WsServerStop)" ] || fail "the java left for APP1024 still runs after the sweep"
+    decoy SOMEOTHER
+    out=$(JVM_KILL_GRACE=2 sh "$J" purge "$P")
+    echo "$out"
+    echo "$out" | grep -q "^$P|swept|" || fail "purge did not end the java left for the profile"
+    [ -z "$(sh "$J" javas "$P" | grep WsServerStop)" ] || fail "a java of the profile still runs after the purge"
+    out=$(sh "$J" purge "$P")
+    echo "$out" | grep -q "^$P|clean|" || fail "a profile with no java is not reported clean"
+fi
+
 echo "jvm_batch.sh: discover, stop, kill and start behave"

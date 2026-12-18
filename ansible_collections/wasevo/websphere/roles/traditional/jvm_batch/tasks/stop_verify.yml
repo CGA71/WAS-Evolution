@@ -9,10 +9,18 @@
 # killed pid is gone, so the stop alone reported it "killed" - and the JVM
 # ran again behind the job's back.
 #
+# A stop is not over while a java of it still runs: a stop command's client
+# left waiting for its status is a java of the WAS home, and the fix pack
+# refuses to start while one runs - the stop job had succeeded all the same.
+#
 # Here: every JVM asked to stop that runs again is stopped once more - its
-# stop command first; a freshly started JVM normally accepts it - and the
-# node is read a last time. One of them still running fails the job, named
-# with its pid.
+# stop command first; a freshly started JVM normally accepts it - then every
+# java still running for one of them, server or client, is waited for: given
+# jvm_kill_grace seconds to end its stop, then SIGTERM, then SIGKILL, and
+# waited for until it is gone from the process table. With ALL the same is
+# done for every java of the profile. The node is read a last time: the job
+# succeeds only when no java of what was stopped runs - anything left fails
+# it, named with its pid.
 
 - name: JVM batch - after the stop, read the node again
   ansible.builtin.command:
@@ -59,28 +67,82 @@
     msg: "{{ _jvm_again_run.stdout_lines | default([]) }}"
   when: _jvm_back | length > 0
 
-- name: JVM batch - after the second stop, read the node again
+- name: JVM batch - every java still running for them, swept
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', jvm_batch_script, 'sweep'] + _jvm_wanted }}"
+  environment: "{{ _jvm_env }}"
+  register: _jvm_sweep
+  become: true
+  # Each java: the grace to end, SIGTERM and the grace, SIGKILL and the grace.
+  async: "{{ jvm_kill_grace | int * 3 + 300 }}"
+  poll: 10
+  changed_when: _jvm_sweep.stdout_lines | select('search', '[|]swept[|]') | list | length > 0
+
+- name: JVM batch - swept
+  ansible.builtin.debug:
+    msg: "{{ _jvm_sweep.stdout_lines | reject('search', '[|]clean[|]') | list or 'nothing left running' }}"
+
+- name: JVM batch - after the stop, read the node a last time
   ansible.builtin.command:
     cmd: /bin/sh {{ jvm_batch_script }} discover
   environment: "{{ _jvm_env }}"
   register: _jvm_after_again
   changed_when: false
   become: true
-  when: _jvm_back | length > 0
+
+# ALL is the whole node: once it is stopped, no java may name its profile -
+# whatever the server, a client, a tool. Every one left is waited for, then
+# killed, as the sweep above; one still there after that fails the job: the
+# fix pack that follows would refuse it.
+- name: JVM batch - ALL, every java of the profile waited for, killed if it does not end
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', jvm_batch_script, 'purge'] + (_jvm_all | map(attribute='profile') | unique | list) }}"
+  environment: "{{ _jvm_env }}"
+  register: _jvm_purge
+  become: true
+  async: "{{ jvm_kill_grace | int * 3 + 300 }}"
+  poll: 10
+  changed_when: _jvm_purge.stdout_lines | select('search', '[|]swept[|]') | list | length > 0
+  when: (_jvm_batch | string | upper) == 'ALL'
+
+- name: JVM batch - ALL, profile purged
+  ansible.builtin.debug:
+    msg: "{{ _jvm_purge.stdout_lines }}"
+  when: (_jvm_batch | string | upper) == 'ALL'
+
+- name: JVM batch - ALL, every java of the profile
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', jvm_batch_script, 'javas'] + (_jvm_all | map(attribute='profile') | unique | list) }}"
+  environment: "{{ _jvm_env }}"
+  register: _jvm_javas
+  changed_when: false
+  become: true
+  when: (_jvm_batch | string | upper) == 'ALL'
+
+- name: JVM batch - ALL, no java of the profile runs
+  ansible.builtin.assert:
+    that:
+      - _jvm_javas.stdout_lines | length == 0
+    fail_msg: >-
+      ALL stopped, java still running from the profile:
+      {{ _jvm_javas.stdout_lines | join(' ; ') }}
+    success_msg: no java of {{ _jvm_all | map(attribute='profile') | unique | join(', ') }} runs
+  when: (_jvm_batch | string | upper) == 'ALL'
 
 - name: JVM batch - nothing asked to stop runs on the node
   ansible.builtin.assert:
     that:
       - _still | length == 0
+      - _unswept | length == 0
     fail_msg: >-
-      Still running after the stop: {{ _still | map(attribute='server') | zip(_still | map(attribute='pid'))
-      | map('join', ' pid ') | join(', ') }}. Each was killed or stopped, and came back: its node
+      Still running after the stop: {{ (_still | map(attribute='server') | zip(_still | map(attribute='pid'))
+      | map('join', ' pid ') | list + _unswept) | join(', ') }}. Each was killed or stopped, and came back: its node
       agent restarts it (monitoring policy, autoRestart). Stop the node agent with ALL, or
       look at the server's log in its LOG_ROOT directory
       ({{ was_log_root | default('<profile>/logs', true) }}/<server>/).
     success_msg: >-
       node read again: none of the {{ _jvm_wanted | length }} process(es) asked to stop runs
   vars:
-    _jvm_read_lines: >-
-      {{ _jvm_after_again.stdout_lines if _jvm_back | length > 0 else _jvm_after.stdout_lines }}
+    _jvm_read_lines: "{{ _jvm_after_again.stdout_lines }}"
     _still: "{{ _jvm_running_in }}"
+    _unswept: "{{ _jvm_sweep.stdout_lines | select('search', '[|]STILL-RUNNING[|]') | list }}"
