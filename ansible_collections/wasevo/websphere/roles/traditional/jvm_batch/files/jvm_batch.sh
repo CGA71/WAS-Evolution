@@ -15,8 +15,10 @@
 #       $JVM_STOP_TIMEOUT seconds gets SIGTERM, then SIGKILL after
 #       $JVM_KILL_GRACE seconds.  One line each:  server|stopped|killed|...
 #   jvm_batch.sh start <profile>:<server> ...
-#       startServer.sh for each, all at once, waiting at most
-#       $JVM_START_TIMEOUT seconds each.  One line each:  server|started|...
+#       startServer.sh for each, all at once, then each waited for until
+#       its SystemOut.log says open for e-business (WSVR0001I/WSVR0002I),
+#       at most $JVM_START_TIMEOUT seconds more.  One line each:
+#       server|started|...  server|FAILED|...
 #   jvm_batch.sh sweep <profile>:<server> ...
 #       after a stop: every java still running for the server - the server
 #       itself, or a stop command's client still waiting for its status -
@@ -305,23 +307,67 @@ stop_one() {
     fi
 }
 
+# The SystemOut.log a start of the server writes to: under a moved LOG_ROOT
+# when the server has a directory there, else under the profile's logs/.
+out_log() {
+    if [ -n "$WAS_LOG_ROOT" ] && [ -d "$WAS_LOG_ROOT/$2" ]; then
+        echo "$WAS_LOG_ROOT/$2/SystemOut.log"
+    else
+        echo "$1/logs/$2/SystemOut.log"
+    fi
+}
+
+lines_of() {
+    if [ -f "$1" ]; then wc -l < "$1" | tr -d ' '; else echo 0; fi
+}
+
+# The server opened for e-business since line $2 of its log $1:
+# WSVR0001I, or WSVR0002I (open, problems during the startup). A log shorter
+# than it was has been rotated: read whole.
+opened() {
+    [ -f "$1" ] || return 1
+    from="$2"; [ "$(lines_of "$1")" -lt "$from" ] && from=0
+    tail -n "+$((from + 1))" "$1" | grep -q 'WSVR000[12]I'
+}
+
+# A JVM is started when it is open for e-business, not when its process
+# exists: startServer.sh of a managed server ends rc=255 when its node agent
+# is down, the JVM still loading its applications. The start waits for the
+# server's log to say so - the lines written since the start command - at
+# most $JVM_START_TIMEOUT seconds after that command; a JVM that dies first,
+# or is not open by then, is FAILED. A SystemOut.log not there yet (a first
+# start, logs purged) is waited for as well. A server logging with HPEL (a
+# logdata directory, no SystemOut.log) has nothing to read: its running
+# process is taken as started.
 start_one() {
     prof="$1"; srv="$2"
     pid=$(pid_of "$prof" "$srv")
     if [ -n "$pid" ]; then echo "$srv|already-running|$pid"; return; fi
+    log=$(out_log "$prof" "$srv")
+    before=$(lines_of "$log")
     $(control "$prof" "$srv" start) -timeout "${JVM_START_TIMEOUT:-600}" < /dev/null > "$WORK/$srv.start.log" 2>&1
     rc=$?
     pid=$(pid_of "$prof" "$srv")
-    # The goal is a running process: one that runs is a success whatever the
-    # start command said. It was down when read above, so it is "started" -
-    # its return code kept: startServer.sh of a managed server ends rc=255
-    # when its node agent is down, the JVM up all the same.
-    if [ -n "$pid" ] && [ "$rc" -eq 0 ]; then
-        echo "$srv|started|$pid"
-    elif [ -n "$pid" ]; then
-        echo "$srv|started|$pid|start command rc=$rc, process up"
-    else
+    if [ -z "$pid" ]; then
         echo "$srv|FAILED|rc=$rc|$(tail -3 "$WORK/$srv.start.log" 2>/dev/null | tr '\n' ' ')"
+        return
+    fi
+    note=""; [ "$rc" -ne 0 ] && note="start command rc=$rc, "
+    if [ ! -f "$log" ] && [ -d "$(dirname "$log")/logdata" ]; then
+        echo "$srv|started|$pid|${note}process up, HPEL log - no SystemOut.log to read"
+        return
+    fi
+    w=0
+    while ! opened "$log" "$before" && kill -0 "$pid" 2>/dev/null && [ "$w" -lt "${JVM_START_TIMEOUT:-600}" ]; do
+        sleep 2; w=$((w + 2))
+    done
+    if opened "$log" "$before"; then
+        if [ -z "$note" ]; then echo "$srv|started|$pid"
+        else echo "$srv|started|$pid|${note}open for e-business after ${w}s more"; fi
+    elif ! kill -0 "$pid" 2>/dev/null; then
+        echo "$srv|FAILED|rc=$rc|pid $pid died before it was open for e-business - $log"
+    else
+        echo "$srv|FAILED|rc=$rc|pid $pid up but not open for e-business after ${w}s more - $log"
     fi
 }
 

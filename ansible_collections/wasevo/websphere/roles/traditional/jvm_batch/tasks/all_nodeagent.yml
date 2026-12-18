@@ -14,7 +14,7 @@
   environment: "{{ _jvm_env | combine(_jvm_cred) }}"
   register: _jvm_agent_run
   become: true
-  async: "{{ ([jvm_stop_timeout | int + jvm_kill_grace | int, jvm_start_timeout | int] | max) + 300 }}"
+  async: "{{ ([jvm_stop_timeout | int + jvm_kill_grace | int, jvm_start_timeout | int * 2] | max) + 300 }}"
   poll: 15
   changed_when: >-
     _jvm_agent_run.stdout_lines | default([])

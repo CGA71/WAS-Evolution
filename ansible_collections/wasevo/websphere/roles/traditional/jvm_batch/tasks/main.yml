@@ -359,7 +359,7 @@
   become: true
   # The whole batch at once: the longest stop is the timeout plus the kill
   # grace, the longest start the start timeout - plus a margin.
-  async: "{{ ([jvm_stop_timeout | int + jvm_kill_grace | int, jvm_start_timeout | int] | max) + 300 }}"
+  async: "{{ ([jvm_stop_timeout | int + jvm_kill_grace | int, jvm_start_timeout | int * 2] | max) + 300 }}"
   poll: 15
   changed_when: >-
     _jvm_run.stdout_lines | default([])
@@ -393,6 +393,16 @@
   ansible.builtin.include_tasks: stop_verify.yml
   when:
     - jvm_batch_action == 'stop'
+    - not ansible_check_mode
+    - _jvm_wanted | length > 0
+
+# The start proved the same way: every process asked to start runs, read
+# again on the node once the batch is open for e-business
+# (tasks/start_verify.yml).
+- name: JVM batch - after the start, everything asked to start runs
+  ansible.builtin.include_tasks: start_verify.yml
+  when:
+    - jvm_batch_action == 'start'
     - not ansible_check_mode
     - _jvm_wanted | length > 0
 

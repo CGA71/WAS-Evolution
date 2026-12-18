@@ -61,13 +61,22 @@ cat > "$P/bin/stopServer.sh" <<'EOF'
 [ "$1" = APPHANG ] && { sleep 600; exit 1; }
 kill "$(cat "$(dirname "$0")/../logs/$1/$1.pid")"
 EOF
+# A started JVM writes "open for e-business" (WSVR0001I) in its SystemOut.log.
 # APP1024 comes up but its start command ends rc=255, as startServer.sh of a
-# managed server does when its node agent is down.
+# managed server does when its node agent is down - and it is open for
+# e-business only 3 seconds later: the start must wait for it. A server with
+# a never.<name> file in logs/ runs but never opens.
 cat > "$P/bin/startServer.sh" <<'EOF'
 #!/bin/sh
+L="$(dirname "$0")/../logs"
 sleep 600 > /dev/null 2>&1 &
-echo $! > "$(dirname "$0")/../logs/$1/$1.pid"
-[ "$1" = APP1024 ] && exit 255
+echo $! > "$L/$1/$1.pid"
+[ -f "$L/never.$1" ] && exit 0
+if [ "$1" = APP1024 ]; then
+    ( sleep 3; echo "WSVR0001I: Server $1 open for e-business" >> "$L/$1/SystemOut.log" ) > /dev/null 2>&1 &
+    exit 255
+fi
+echo "WSVR0001I: Server $1 open for e-business" >> "$L/$1/SystemOut.log"
 exit 0
 EOF
 cat > "$P/bin/stopNode.sh" <<'EOF'
@@ -78,6 +87,7 @@ cat > "$P/bin/startNode.sh" <<'EOF'
 #!/bin/sh
 sleep 600 > /dev/null 2>&1 &
 echo $! > "$(dirname "$0")/../logs/nodeagent/nodeagent.pid"
+echo "WSVR0001I: Server nodeagent open for e-business" >> "$(dirname "$0")/../logs/nodeagent/SystemOut.log"
 EOF
 chmod +x "$P/bin/"*.sh
 
@@ -103,7 +113,12 @@ echo "== start"
 out=$(sh "$J" start "$P:APP512" "$P:APP1024")
 echo "$out"
 echo "$out" | grep -q '^APP512|started|'  || fail "APP512 did not start"
-echo "$out" | grep -q '^APP1024|started|.*rc=255' || fail "APP1024, up after a start rc=255, is not reported started"
+echo "$out" | grep -q '^APP1024|started|.*rc=255.*open for e-business' || fail "APP1024, open for e-business after a start rc=255, is not reported started"
+touch "$P/logs/never.APPXMX"
+out=$(JVM_START_TIMEOUT=4 sh "$J" start "$P:APPXMX")
+echo "$out"
+echo "$out" | grep -q '^APPXMX|FAILED|.*not open for e-business' || fail "a JVM up but never open for e-business is not FAILED"
+kill "$(cat "$P/logs/APPXMX/APPXMX.pid")"; rm -f "$P/logs/APPXMX/APPXMX.pid" "$P/logs/never.APPXMX"
 out=$(sh "$J" start "$P:APP512")
 echo "$out" | grep -q '^APP512|already-running|' || fail "a running JVM was started again"
 

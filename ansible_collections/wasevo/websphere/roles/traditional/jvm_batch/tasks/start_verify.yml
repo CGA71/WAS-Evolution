@@ -1,0 +1,32 @@
+---
+# After the start, the node read again - the proof is what runs.
+#
+# Each JVM of the start was waited for until open for e-business
+# (jvm_batch.sh start). A JVM can still go down after that - an application
+# that fails late, a JVM that runs out of memory loading the next one. Here
+# the node is read again: every process asked to start must run; one that
+# does not fails the job, named.
+
+- name: JVM batch - after the start, read the node again
+  ansible.builtin.command:
+    cmd: /bin/sh {{ jvm_batch_script }} discover
+  environment: "{{ _jvm_env }}"
+  register: _jvm_after_start
+  changed_when: false
+  become: true
+
+- name: JVM batch - everything asked to start runs on the node
+  ansible.builtin.assert:
+    that:
+      - _down | length == 0
+    fail_msg: >-
+      Not running after the start: {{ _down | join(', ') }}. Each server's log is in
+      its LOG_ROOT directory ({{ was_log_root | default('<profile>/logs', true) }}/<server>/).
+    success_msg: >-
+      node read again: the {{ _jvm_wanted | length }} process(es) asked to start all run
+  vars:
+    _jvm_read_lines: "{{ _jvm_after_start.stdout_lines }}"
+    _up: >-
+      {{ _jvm_running_in | map(attribute='profile')
+         | zip(_jvm_running_in | map(attribute='server')) | map('join', ':') | list }}
+    _down: "{{ _jvm_wanted | reject('in', _up) | list }}"
