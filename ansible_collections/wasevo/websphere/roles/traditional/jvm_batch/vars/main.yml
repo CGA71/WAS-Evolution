@@ -28,3 +28,22 @@ _jvm_cred: >-
 # "webspherev9_8.0_64_wasJava8 64-bit". The name ends at a blank, at the
 # line's end, or where the level (Java<n>) begins.
 _jvm_cache_end: '(\s|Java[0-9]|$)'
+
+# Every process this run stops or starts, as <profile>:<server>: the batch's
+# JVMs and, with ALL, the node agent.
+_jvm_wanted: >-
+  {{ (_jvm_selected | default([]) + _jvm_agents | default([])) | map(attribute='profile')
+     | zip((_jvm_selected | default([]) + _jvm_agents | default([])) | map(attribute='server'))
+     | map('join', ':') | list }}
+
+# Those of them a reading of the node (_jvm_read_lines, the discover lines,
+# set by the task) shows running - with the pid they run under now.
+_jvm_running_in: >-
+  {%- set out = [] -%}
+  {%- for l in _jvm_read_lines | default([]) | select('search', '[|]') -%}
+  {%-   set f = l.split('|') -%}
+  {%-   if f[5] | default('') == 'running' and (f[0] ~ ':' ~ f[3]) in _jvm_wanted -%}
+  {%-     set _ = out.append({'profile': f[0], 'server': f[3], 'pid': f[6] | default(''),
+                              'type': f[7] | default('APPLICATION_SERVER')}) -%}
+  {%-   endif -%}
+  {%- endfor -%}{{ out }}

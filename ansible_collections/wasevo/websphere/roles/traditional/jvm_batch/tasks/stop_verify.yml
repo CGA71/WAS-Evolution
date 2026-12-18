@@ -1,0 +1,85 @@
+---
+# After the stop, the node read again - the proof is what runs, not the pid
+# that was stopped.
+#
+# A JVM that ignores its stop command is killed (jvm_stop_timeout). Its node
+# agent, still up, sees a crash, not a stop: its monitoring policy
+# (autoRestart, true by default) starts the JVM again, under a new pid. The
+# killed pid is gone, so the stop alone reported it "killed" - and the JVM
+# ran again behind the job's back.
+#
+# Here: every JVM asked to stop that runs again is stopped once more - its
+# stop command first; a freshly started JVM normally accepts it - and the
+# node is read a last time. One of them still running fails the job, named
+# with its pid.
+
+- name: JVM batch - after the stop, read the node again
+  ansible.builtin.command:
+    cmd: /bin/sh {{ jvm_batch_script }} discover
+  environment: "{{ _jvm_env }}"
+  register: _jvm_after
+  changed_when: false
+  become: true
+
+- name: JVM batch - after the stop, the JVMs running again
+  ansible.builtin.set_fact:
+    _jvm_back: "{{ _jvm_running_in }}"
+  vars:
+    _jvm_read_lines: "{{ _jvm_after.stdout_lines }}"
+
+- name: JVM batch - running again after the stop, stopped once more
+  ansible.builtin.debug:
+    msg: >-
+      Running again after the stop: {{ _jvm_back | map(attribute='server') | zip(_jvm_back | map(attribute='pid'))
+      | map('join', ' pid ') | join(', ') }}. A JVM killed while its node agent runs is
+      restarted by the node agent (monitoring policy, autoRestart): stopped once more.
+  when: _jvm_back | length > 0
+
+- name: JVM batch - stop again, the JVMs running again
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', jvm_batch_script, 'stop']
+              + (_again | map(attribute='profile') | zip(_again | map(attribute='server'))
+                 | map('join', ':') | list) }}"
+  environment: "{{ _jvm_env | combine(_jvm_cred) }}"
+  register: _jvm_again_run
+  become: true
+  async: "{{ jvm_stop_timeout | int + jvm_kill_grace | int + 300 }}"
+  poll: 15
+  changed_when: true
+  vars:
+    # The application servers first, the node agent after them, as the stop.
+    _again: >-
+      {{ (_jvm_back | selectattr('type', 'equalto', 'APPLICATION_SERVER') | list)
+         + (_jvm_back | rejectattr('type', 'equalto', 'APPLICATION_SERVER') | list) }}
+  when: _jvm_back | length > 0
+
+- name: JVM batch - stop again, result
+  ansible.builtin.debug:
+    msg: "{{ _jvm_again_run.stdout_lines | default([]) }}"
+  when: _jvm_back | length > 0
+
+- name: JVM batch - after the second stop, read the node again
+  ansible.builtin.command:
+    cmd: /bin/sh {{ jvm_batch_script }} discover
+  environment: "{{ _jvm_env }}"
+  register: _jvm_after_again
+  changed_when: false
+  become: true
+  when: _jvm_back | length > 0
+
+- name: JVM batch - nothing asked to stop runs on the node
+  ansible.builtin.assert:
+    that:
+      - _still | length == 0
+    fail_msg: >-
+      Still running after the stop: {{ _still | map(attribute='server') | zip(_still | map(attribute='pid'))
+      | map('join', ' pid ') | join(', ') }}. Each was killed or stopped, and came back: its node
+      agent restarts it (monitoring policy, autoRestart). Stop the node agent with ALL, or
+      look at the server's log in its LOG_ROOT directory
+      ({{ was_log_root | default('<profile>/logs', true) }}/<server>/).
+    success_msg: >-
+      node read again: none of the {{ _jvm_wanted | length }} process(es) asked to stop runs
+  vars:
+    _jvm_read_lines: >-
+      {{ _jvm_after_again.stdout_lines if _jvm_back | length > 0 else _jvm_after.stdout_lines }}
+    _still: "{{ _jvm_running_in }}"

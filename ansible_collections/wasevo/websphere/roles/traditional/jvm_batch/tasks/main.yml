@@ -11,6 +11,8 @@
 #   3. stop them all at once - the stop command, then a kill for any JVM
 #      still alive after jvm_stop_timeout - or start them all at once;
 #   4. refuse to call it done while a JVM of the batch is in the wrong state;
+#      after a stop, the node read again: a JVM killed while its node agent
+#      runs is restarted by it, and is stopped once more;
 #   4b. before a start, when asked and nothing of WAS runs on the machine: the
 #      shared class cache purged (jvm_purge_class_cache);
 #   5. the node agent started and jvm_nodeagent_start_servers true: its node's
@@ -388,6 +390,15 @@
   when:
     - jvm_batch_action == 'stop'
     - _jvm_agents | length > 0
+
+# The stop proved by a new reading of the node: a JVM killed while its node
+# agent runs comes back under a new pid (tasks/stop_verify.yml).
+- name: JVM batch - after the stop, nothing asked to stop runs
+  ansible.builtin.include_tasks: stop_verify.yml
+  when:
+    - jvm_batch_action == 'stop'
+    - not ansible_check_mode
+    - _jvm_wanted | length > 0
 
 # The node agent is up: its JVMs, batch by batch in increasing size - the
 # JVMs of a batch all at once, as the batch jobs do - the ones above the last
