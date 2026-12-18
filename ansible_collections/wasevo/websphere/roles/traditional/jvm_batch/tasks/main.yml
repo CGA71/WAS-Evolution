@@ -5,7 +5,9 @@
 #      whether it runs - from the profile's own configuration (setupCmdLine,
 #      serverindex.xml, server.xml), so no name is composed or assumed;
 #   2. place each JVM in its batch (jvm_batches) and keep the one asked for,
-#      on the node agent asked for (jvm_node, ALL for every node);
+#      on the node agent asked for (jvm_node, ALL for every node); ALL is the
+#      whole node: its node agent - started first, stopped last - and every
+#      application server;
 #   3. stop them all at once - the stop command, then a kill for any JVM
 #      still alive after jvm_stop_timeout - or start them all at once;
 #   4. refuse to call it done while a JVM of the batch is in the wrong state;
@@ -146,6 +148,13 @@
                                      if (_jvm_batch | string | upper) in jvm_special_batches
                                      else _jvm_batch | string))
          | rejectattr('server', 'in', jvm_batch_exclude) | list }}
+    # ALL is the whole node: its node agent too, on its own - started before
+    # the application servers, so each finds it (a managed server started
+    # without it takes minutes and ends rc=255), stopped after them.
+    _jvm_agents: >-
+      {{ _jvm_all | selectattr('type', 'equalto', 'NODE_AGENT')
+         | rejectattr('server', 'in', jvm_batch_exclude) | list
+         if (_jvm_batch | string | upper) == 'ALL' else [] }}
 
 - name: JVM batch - the node, by batch
   ansible.builtin.debug:
@@ -186,6 +195,9 @@
     msg:
       - "action  : {{ jvm_batch_action }} batch {{ _jvm_batch }}"
       - "node    : {{ _jvm_node if _jvm_node_filter | bool else 'every node of this host' }}"
+      - "agent   : {{ ((_jvm_agents | map(attribute='server') | join(', '))
+                       ~ (' first' if jvm_batch_action == 'start' else ' last'))
+                      if _jvm_agents | length > 0 else '-' }}"
       - "JVMs    : {{ _jvm_selected | map(attribute='server') | join(', ') or 'none on this node' }}"
       - "already : {{ _jvm_selected | selectattr('state', 'equalto', _done_state) | map(attribute='server') | join(', ') or '-' }}"
       - "then    : {{ ('JVMs of the node, batch by batch: ' ~ (_jvm_followers | map(attribute='server') | join(', ') or 'none'))
@@ -288,7 +300,7 @@
     - _jvm_purge | bool
     - _jvm_host_running | length == 0
     - (_jvm_cache_before.stdout_lines + _jvm_cache_before.stderr_lines)
-      | select('search', '(^|\s)' ~ (_cache | regex_escape) ~ '(\s|$)') | list | length > 0
+      | select('search', '(^|\s)' ~ (_cache | regex_escape) ~ _jvm_cache_end) | list | length > 0
 
 - name: JVM batch - shared class caches, after the purge
   ansible.builtin.command:
@@ -316,11 +328,22 @@
   vars:
     _lines: "{{ _jvm_cache_after.stdout_lines + _jvm_cache_after.stderr_lines }}"
     _left: >-
-      {{ [] if ansible_check_mode else
-         jvm_class_cache_names | select('in', _lines | map('regex_findall', '\S+') | flatten) | list }}
+      {%- set left = [] -%}
+      {%- for n in jvm_class_cache_names -%}
+      {%-   if _lines | select('search', '(^|\s)' ~ (n | regex_escape) ~ _jvm_cache_end) | list | length > 0 -%}
+      {%-     set _ = left.append(n) -%}
+      {%-   endif -%}
+      {%- endfor -%}
+      {{ [] if ansible_check_mode else left }}
   when:
     - _jvm_purge | bool
     - _jvm_host_running | length == 0
+
+- name: JVM batch - ALL, the node agent first
+  ansible.builtin.include_tasks: all_nodeagent.yml
+  when:
+    - jvm_batch_action == 'start'
+    - _jvm_agents | length > 0
 
 - name: JVM batch - {{ jvm_batch_action }}
   ansible.builtin.command:
@@ -340,12 +363,6 @@
   when:
     - _jvm_selected | length > 0
     - not ansible_check_mode
-  vars:
-    _jvm_cred: >-
-      {{ {'WAS_STOP_USER': was_admin_user, 'WAS_STOP_PASSWORD': was_admin_password}
-         if (jvm_batch_action == 'stop' and jvm_stop_with_credentials | bool
-             and was_admin_user | default('') | length > 0)
-         else {} }}
 
 - name: JVM batch - result
   ansible.builtin.debug:
@@ -365,6 +382,12 @@
   vars:
     _bad: "{{ _jvm_run.stdout_lines | default([]) | select('search', '[|](STILL-RUNNING|FAILED)[|]') | list }}"
   when: _jvm_run.stdout_lines is defined
+
+- name: JVM batch - ALL, the node agent last
+  ansible.builtin.include_tasks: all_nodeagent.yml
+  when:
+    - jvm_batch_action == 'stop'
+    - _jvm_agents | length > 0
 
 # The node agent is up: its JVMs, batch by batch in increasing size - the
 # JVMs of a batch all at once, as the batch jobs do - the ones above the last

@@ -215,12 +215,13 @@ start_one() {
     rc=$?
     pid=$(pid_of "$prof" "$srv")
     # The goal is a running process: one that runs is a success whatever the
-    # start command said - "already running" (ADMU3027E) when another start
-    # got there first is not a failure.
+    # start command said. It was down when read above, so it is "started" -
+    # its return code kept: startServer.sh of a managed server ends rc=255
+    # when its node agent is down, the JVM up all the same.
     if [ -n "$pid" ] && [ "$rc" -eq 0 ]; then
         echo "$srv|started|$pid"
     elif [ -n "$pid" ]; then
-        echo "$srv|already-running|$pid|start command rc=$rc, process up"
+        echo "$srv|started|$pid|start command rc=$rc, process up"
     else
         echo "$srv|FAILED|rc=$rc|$(tail -3 "$WORK/$srv.start.log" 2>/dev/null | tr '\n' ' ')"
     fi

@@ -14,3 +14,17 @@ _jvm_env:
 # answer. Several answers join into "512,1024", which no batch is named, and
 # the request check refuses it - one batch per launch.
 _jvm_batch: "{{ [jvm_batch] | flatten | join(',') }}"
+
+# The credentials of a stop command, when there are some to pass (defaults,
+# jvm_stop_with_credentials): the stop of the batch and the node agent's.
+_jvm_cred: >-
+  {{ {'WAS_STOP_USER': was_admin_user, 'WAS_STOP_PASSWORD': was_admin_password}
+     if (jvm_batch_action == 'stop' and jvm_stop_with_credentials | bool
+         and was_admin_user | default('') | length > 0)
+     else {} }}
+
+# A cache name, as "java -Xshareclasses:listAllCaches" lists it: the name
+# column is 20 wide, a longer name runs into the level column with no blank -
+# "webspherev9_8.0_64_wasJava8 64-bit". The name ends at a blank, at the
+# line's end, or where the level (Java<n>) begins.
+_jvm_cache_end: '(\s|Java[0-9]|$)'

@@ -61,10 +61,14 @@ cat > "$P/bin/stopServer.sh" <<'EOF'
 [ "$1" = APPHANG ] && { sleep 600; exit 1; }
 kill "$(cat "$(dirname "$0")/../logs/$1/$1.pid")"
 EOF
+# APP1024 comes up but its start command ends rc=255, as startServer.sh of a
+# managed server does when its node agent is down.
 cat > "$P/bin/startServer.sh" <<'EOF'
 #!/bin/sh
 sleep 600 > /dev/null 2>&1 &
 echo $! > "$(dirname "$0")/../logs/$1/$1.pid"
+[ "$1" = APP1024 ] && exit 255
+exit 0
 EOF
 cat > "$P/bin/stopNode.sh" <<'EOF'
 #!/bin/sh
@@ -99,7 +103,7 @@ echo "== start"
 out=$(sh "$J" start "$P:APP512" "$P:APP1024")
 echo "$out"
 echo "$out" | grep -q '^APP512|started|'  || fail "APP512 did not start"
-echo "$out" | grep -q '^APP1024|started|' || fail "APP1024 did not start"
+echo "$out" | grep -q '^APP1024|started|.*rc=255' || fail "APP1024, up after a start rc=255, is not reported started"
 out=$(sh "$J" start "$P:APP512")
 echo "$out" | grep -q '^APP512|already-running|' || fail "a running JVM was started again"
 

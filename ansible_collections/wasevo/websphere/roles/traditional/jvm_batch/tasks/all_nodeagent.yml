@@ -1,0 +1,39 @@
+---
+# ALL is the whole node: its node agent, on its own - before the application
+# servers on a start, after them on a stop (tasks/main.yml). The node agent's
+# JVM never shares a parallel run with them: on a start, they need it up; on
+# a stop, it must outlive them.
+
+- name: JVM batch - ALL, the node agent - {{ jvm_batch_action }}
+  ansible.builtin.command:
+    argv: "{{ ['/bin/sh', jvm_batch_script, jvm_batch_action]
+              + (_jvm_agents | map(attribute='profile') | zip(_jvm_agents | map(attribute='server'))
+                 | map('join', ':') | list) }}"
+  environment: "{{ _jvm_env | combine(_jvm_cred) }}"
+  register: _jvm_agent_run
+  become: true
+  async: "{{ ([jvm_stop_timeout | int + jvm_kill_grace | int, jvm_start_timeout | int] | max) + 300 }}"
+  poll: 15
+  changed_when: >-
+    _jvm_agent_run.stdout_lines | default([])
+    | select('search', '[|](stopped|killed|started)([|]|$)') | list | length > 0
+  when: not ansible_check_mode
+
+- name: JVM batch - ALL, the node agent - result
+  ansible.builtin.debug:
+    msg: "{{ _jvm_agent_run.stdout_lines | default([]) }}"
+  when: _jvm_agent_run.stdout_lines is defined
+
+- name: JVM batch - ALL, the node agent must be {{ 'stopped' if jvm_batch_action == 'stop' else 'running' }}
+  ansible.builtin.assert:
+    that:
+      - _bad | length == 0
+    fail_msg: >-
+      {{ _bad | join('; ') }}. Its log is in its LOG_ROOT directory
+      ({{ was_log_root | default('<profile>/logs', true) }}/nodeagent/).
+      {{ 'The application servers are not started without it.' if jvm_batch_action == 'start' else '' }}
+    success_msg: >-
+      node agent {{ 'stopped' if jvm_batch_action == 'stop' else 'running' }}
+  vars:
+    _bad: "{{ _jvm_agent_run.stdout_lines | default([]) | select('search', '[|](STILL-RUNNING|FAILED)[|]') | list }}"
+  when: _jvm_agent_run.stdout_lines is defined
