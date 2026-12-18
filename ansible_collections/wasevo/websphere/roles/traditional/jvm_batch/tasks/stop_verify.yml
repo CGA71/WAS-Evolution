@@ -2,8 +2,9 @@
 # After the stop, the node read again - the proof is what runs, not the pid
 # that was stopped.
 #
-# A JVM that ignores its stop command is killed (jvm_stop_timeout). Its node
-# agent, still up, sees a crash, not a stop: its monitoring policy
+# A JVM that ignores its stop command is killed (jvm_stop_timeout). If its
+# node agent is still up - a size batch, ALL stops it first - it sees a
+# crash, not a stop: its monitoring policy
 # (autoRestart, true by default) starts the JVM again, under a new pid. The
 # killed pid is gone, so the stop alone reported it "killed" - and the JVM
 # ran again behind the job's back.

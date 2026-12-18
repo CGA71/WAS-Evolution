@@ -10,8 +10,9 @@
 # jvm_node - the form's "Node agent" - keeps the JVMs of one node agent: the
 # WAS node name its profile gives (WAS_NODE). ALL, the default: every node.
 #
-# jvm_batch=ALL is the whole node: its node agent - started before the
-# application servers, stopped after them - and every application server.
+# jvm_batch=ALL is the whole node: its node agent - first, on a start as on
+# a stop: up, it restarts any JVM that has to be killed - and every
+# application server.
 #
 #   ansible-playbook -i inventories/aix <this> -e jvm_batch=NODEAGENT -e jvm_nodeagent_start_servers=true
 #

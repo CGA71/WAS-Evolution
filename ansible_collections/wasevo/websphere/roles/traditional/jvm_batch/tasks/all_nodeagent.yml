@@ -1,8 +1,10 @@
 ---
-# ALL is the whole node: its node agent, on its own - before the application
-# servers on a start, after them on a stop (tasks/main.yml). The node agent's
-# JVM never shares a parallel run with them: on a start, they need it up; on
-# a stop, it must outlive them.
+# ALL is the whole node: its node agent, on its own and before the
+# application servers, on a start as on a stop (tasks/main.yml). On a start,
+# they need it up. On a stop, a node agent still up restarts any JVM that is
+# killed (monitoring policy, autoRestart); stopServer.sh reaches each server
+# itself, the node agent is not needed to stop them. If it does not stop, the
+# application servers are not touched.
 
 - name: JVM batch - ALL, the node agent - {{ jvm_batch_action }}
   ansible.builtin.command:
@@ -31,7 +33,7 @@
     fail_msg: >-
       {{ _bad | join('; ') }}. Its log is in its LOG_ROOT directory
       ({{ was_log_root | default('<profile>/logs', true) }}/nodeagent/).
-      {{ 'The application servers are not started without it.' if jvm_batch_action == 'start' else '' }}
+      The application servers are not {{ 'started' if jvm_batch_action == 'start' else 'stopped' }} without it.
     success_msg: >-
       node agent {{ 'stopped' if jvm_batch_action == 'stop' else 'running' }}
   vars:

@@ -18,8 +18,9 @@ jvm_batches:
   - {name: "2048", max_xmx_mb: 2048}
 
 # Two batches that are not sizes: the node agent of the node, and the
-# deployment manager. They are stopped after the application servers and
-# started before them, with their own commands (stopNode.sh, stopManager.sh).
+# deployment manager. The node agent is stopped BEFORE the application
+# servers - up, it restarts any JVM that has to be killed - and started before
+# them, with their own commands (stopNode.sh, stopManager.sh).
 # Never in a size batch. ALL takes the node agent - the deployment manager
 # never: it is the cell's, on the dmgr hosts.
 jvm_special_batches:
@@ -27,7 +28,7 @@ jvm_special_batches:
   DMGR: DEPLOYMENT_MANAGER
 
 # The batch this run acts on: one of the names above, ALL - the whole node:
-# its node agent, started first and stopped last, and every application
+# its node agent, first on a start as on a stop, and every application
 # server, the ones above the last bound included - NODEAGENT or DMGR. Asked by
 # the form.
 jvm_batch: ""

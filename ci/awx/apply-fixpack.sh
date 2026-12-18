@@ -231,7 +231,7 @@ say "Workflow"
 # ---------------------------------------------------------------------------
 py 'import json,sys
 print(json.dumps({"name": sys.argv[1], "organization": int(sys.argv[2]), "inventory": int(sys.argv[3]),
-  "description": "WAS on the nodes: stop the JVMs batch by batch and the node agent, apply the WAS "
+  "description": "WAS on the nodes: stop the node agent and the JVMs batch by batch, apply the WAS "
                  "fix pack (WAS ND and its Java SDK) from the environment configuration, start the node "
                  "agent and the JVMs batch by batch.",
   "ask_variables_on_launch": True}))' "$WORKFLOW" "$ORG_ID" "$INV_ID" > "$BODY"
@@ -264,14 +264,16 @@ if "id" not in d:
 print(d["id"])'
 }
 
-# The application servers batch by batch, then the node agent: a WAS fix pack
-# needs every process of the node stopped. Started again in the reverse
-# order: the node agent first, so each JVM finds it.
+# The node agent first, then the application servers batch by batch: a WAS
+# fix pack needs every process of the node stopped, and a node agent still up
+# restarts any JVM that has to be killed (monitoring policy, autoRestart) -
+# stopServer.sh reaches each server itself. Started again with the node agent
+# first too, so each JVM finds it.
 CHAIN=()
+CHAIN+=("$(add_node "$STOP_ID" "stop-nodeagent" '{"jvm_batch": "NODEAGENT"}')")
 for b in "${JVM_BATCHES[@]}"; do
     CHAIN+=("$(add_node "$STOP_ID" "stop-$b" "{\"jvm_batch\": \"$b\"}")")
 done
-CHAIN+=("$(add_node "$STOP_ID" "stop-nodeagent" '{"jvm_batch": "NODEAGENT"}')")
 CHAIN+=("$(add_node "$FIXPACK_ID" "fixpack-was" '{"imcl_selected_components": ["WAS"]}')")
 if [ -n "$CACERTS_GROUP" ]; then
     CACERTS_ID="$(id_of job_templates "$CACERTS_JT")"
@@ -291,7 +293,7 @@ for node in "${CHAIN[@]}"; do
     fi
     prev="$node"
 done
-ok "${#CHAIN[@]} nodes: stop ${JVM_BATCHES[*]} NODEAGENT -> fix pack WAS${CACERTS_GROUP:+ -> cacerts $CACERTS_GROUP} -> start NODEAGENT ${JVM_BATCHES[*]}"
+ok "${#CHAIN[@]} nodes: stop NODEAGENT ${JVM_BATCHES[*]} -> fix pack WAS${CACERTS_GROUP:+ -> cacerts $CACERTS_GROUP} -> start NODEAGENT ${JVM_BATCHES[*]}"
 
 say "Done"
 printf '   Launch it in AWX:\n     %s\n' \

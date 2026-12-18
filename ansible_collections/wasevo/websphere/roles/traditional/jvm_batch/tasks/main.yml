@@ -6,7 +6,7 @@
 #      serverindex.xml, server.xml), so no name is composed or assumed;
 #   2. place each JVM in its batch (jvm_batches) and keep the one asked for,
 #      on the node agent asked for (jvm_node, ALL for every node); ALL is the
-#      whole node: its node agent - started first, stopped last - and every
+#      whole node: its node agent - first, on a start and on a stop - and every
 #      application server;
 #   3. stop them all at once - the stop command, then a kill for any JVM
 #      still alive after jvm_stop_timeout - or start them all at once;
@@ -150,9 +150,12 @@
                                      if (_jvm_batch | string | upper) in jvm_special_batches
                                      else _jvm_batch | string))
          | rejectattr('server', 'in', jvm_batch_exclude) | list }}
-    # ALL is the whole node: its node agent too, on its own - started before
-    # the application servers, so each finds it (a managed server started
-    # without it takes minutes and ends rc=255), stopped after them.
+    # ALL is the whole node: its node agent too, on its own, and always
+    # first. Started first: a managed server started without it takes
+    # minutes and ends rc=255. Stopped first: a JVM that ignores its stop
+    # command is killed, and a node agent still up takes the kill for a crash
+    # and starts the JVM again (monitoring policy, autoRestart).
+    # stopServer.sh reaches the server itself, not through the node agent.
     _jvm_agents: >-
       {{ _jvm_all | selectattr('type', 'equalto', 'NODE_AGENT')
          | rejectattr('server', 'in', jvm_batch_exclude) | list
@@ -198,7 +201,7 @@
       - "action  : {{ jvm_batch_action }} batch {{ _jvm_batch }}"
       - "node    : {{ _jvm_node if _jvm_node_filter | bool else 'every node of this host' }}"
       - "agent   : {{ ((_jvm_agents | map(attribute='server') | join(', '))
-                       ~ (' first' if jvm_batch_action == 'start' else ' last'))
+                       ~ ' first')
                       if _jvm_agents | length > 0 else '-' }}"
       - "JVMs    : {{ _jvm_selected | map(attribute='server') | join(', ') or 'none on this node' }}"
       - "already : {{ _jvm_selected | selectattr('state', 'equalto', _done_state) | map(attribute='server') | join(', ') or '-' }}"
@@ -344,7 +347,6 @@
 - name: JVM batch - ALL, the node agent first
   ansible.builtin.include_tasks: all_nodeagent.yml
   when:
-    - jvm_batch_action == 'start'
     - _jvm_agents | length > 0
 
 - name: JVM batch - {{ jvm_batch_action }}
@@ -384,12 +386,6 @@
   vars:
     _bad: "{{ _jvm_run.stdout_lines | default([]) | select('search', '[|](STILL-RUNNING|FAILED)[|]') | list }}"
   when: _jvm_run.stdout_lines is defined
-
-- name: JVM batch - ALL, the node agent last
-  ansible.builtin.include_tasks: all_nodeagent.yml
-  when:
-    - jvm_batch_action == 'stop'
-    - _jvm_agents | length > 0
 
 # The stop proved by a new reading of the node: a JVM killed while its node
 # agent runs comes back under a new pid (tasks/stop_verify.yml).

@@ -12,8 +12,8 @@
 #   -Xmx <= 2048 MB   batch 2048
 #   above             no batch: reached by ALL only, and reported
 #
-# ALL is the whole node: the node agent - started first, stopped last - and
-# every application server.
+# ALL is the whole node: the node agent - first, on a start as on a stop -
+# and every application server.
 #
 # Modifiable here, and only here: add a batch, move a bound, rename one. The
 # form's "JVM batch" choices (ci/awx/surveys/jvm-batch.json) and the batch
